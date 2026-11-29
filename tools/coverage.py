@@ -12,8 +12,9 @@ The reference sources are only parsed (ast), never executed. Checked:
   features   every feature map matches internal/api, flag for flag
   members    every public method, property and attribute of every upstream
              class (the Client, the models, the Spaces APIs) maps to a Go
-             function, method or field - by name, through MAP below, or as
-             a deliberate exclusion with its reason
+             function, method or field - by name, through MAP below, as
+             internal plumbing (INTERNAL), or as a deliberate exclusion
+             with its reason (EXCLUDED; the goal is none)
   errors     every exception class maps to a Go sentinel error
 
 Run it after tools/sync_upstream.py: a new upstream method shows up here as
@@ -237,8 +238,11 @@ MAP = {
     'client/client.py:Client': {'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New'},
     'guest/client.py:GuestClient': {'language': 'twitg0.WithLanguage', 'activate': 'twitg0.Client.Activate'},
     'group.py:Group': {'change_name': 'dm.Group.Rename'},
-    'media.py:Video': {'video_info': 'media.Media.Streams'},
-    'media.py:AnimatedGif': {'video_info': 'media.Media.Streams'},
+    'media.py:Video': {'video_info': 'media.Media.VideoInfo'},
+    'media.py:AnimatedGif': {'video_info': 'media.Media.VideoInfo'},
+    'media.py:Photo': {'features': 'media.Media.Features'},
+    'community.py:Community': {'members_facepile_results': 'communities.Community.MembersFacepile'},
+    'spaces.py:Space': {'data': 'spaces.Space.Raw'},
     'streaming.py:Topic': {
         'tweet_engagement': 'streaming.TopicTweetEngagement',
         'dm_update': 'streaming.TopicDMUpdate',
@@ -249,47 +253,48 @@ MAP = {
 }
 
 # Deliberately not ported, with the reason.
-RAW = 'kept in Raw; the useful values are fields'
 WEBRTC = 'the WebRTC side of Spaces (speaking, listening) is not supported'
 LIVECHAT = 'sending live chat over the WebSocket is not supported; reading it is (Spaces.StreamLiveChat)'
-INTERNAL = {k: 'internal: core.Session' for k in ['client_transaction', 'gql', 'v11', 'http']}
+
+# Present in Go but deliberately not public: the plumbing lives in
+# internal/core (and internal/api); feature packages use it, callers do not.
+INTERNAL = {
+    'client/client.py:Client': {
+        'request': 'core.Session.Request', 'get': 'core.Session.Get', 'post': 'core.Session.Post',
+        'client_transaction': 'core.Session (transaction id)', 'gql': 'core.Session.GQLGet / GQLPost',
+        'v11': 'core.Session.Get / Post', 'http': 'core.Session.Transport',
+    },
+    'guest/client.py:GuestClient': {
+        'request': 'core.Session.Request', 'get': 'core.Session.Get', 'post': 'core.Session.Post',
+        'client_transaction': 'core.Session (transaction id)', 'gql': 'core.Session.GQLGet / GQLPost',
+        'v11': 'core.Session.Get / Post', 'http': 'core.Session.Transport',
+    },
+    'spaces.py:SpaceStream': {'from_response': 'spaces.newSpaceStream'},
+    'spaces.py:ChatMessage': {'from_payload': 'spaces chat parsing'},
+    'utils.py:Result': {'empty': 'core.EmptyResult'},
+}
+INTERNAL_CLASSES = {
+    'spaces.py:_Http': 'spaces: requests go through core.Session',
+    'client/client.py:_TransactionSession': 'core.Session + transaction package',
+    'client/gql.py:Endpoint': 'internal/api (GraphQL endpoint constants)',
+    'client/gql.py:GQLClient': 'core.Session.GQLGet / GQLPost',
+    'client/v11.py:Endpoint': 'internal/api (REST endpoint constants)',
+    'client/v11.py:V11Client': 'core.Session.Get / Post',
+}
 EXCLUDED = {
     'client/client.py:Client': {
         'login': 'X retired the password login for plain HTTP clients; cookies only (ErrLoginRetired)',
         'unlock': 'the captcha-solver account unlock is not supported',
-        'request': 'internal: core.Session.Request',
-        'get': 'internal: core.Session.Get',
-        'post': 'internal: core.Session.Post',
         'captcha_solver': 'the captcha-solver account unlock is not supported',
-        **INTERNAL,
     },
-    'guest/client.py:GuestClient': {
-        **INTERNAL,
-        'request': 'internal: core.Session.Request',
-        'get': 'internal: core.Session.Get',
-        'post': 'internal: core.Session.Post',
-    },
-    'media.py:Media': {'sizes': RAW, 'original_info': RAW + ' (Width, Height)', 'focus_rects': RAW},
-    'media.py:Photo': {'features': RAW},
-    'community.py:Community': {'members_facepile_results': RAW},
-    'spaces.py:Space': {k: RAW for k in ['broadcast', 'chat', 'data', 'host', 'metadata', 'participants', 'sharings', 'tweet']},
-    'spaces.py:SpaceStream': {'from_response': 'internal constructor'},
-    'spaces.py:ChatMessage': {'from_payload': 'internal constructor'},
     'spaces.py:SpaceChat': {'send': LIVECHAT, 'close': LIVECHAT},
-    'utils.py:Result': {'empty': 'an empty *Result is what an empty page returns; no constructor needed'},
     'spaces.py:Spaces': {'speak': WEBRTC, 'host': WEBRTC, 'listen': WEBRTC, 'aclose': 'nothing to close in Go'},
 }
 EXCLUDED_CLASSES = {
     'spaces.py:JanusClient': WEBRTC,
     'spaces.py:SpaceVoiceSession': WEBRTC,
-    'spaces.py:_Http': 'internal',
-    'client/client.py:_TransactionSession': 'internal',
     'tweet.py:TweetTombstone': 'a tombstone parses to nil; callers see ErrTweetUnavailable',
     'utils.py:Flow': 'the retired login flow',
-    'client/gql.py:Endpoint': 'internal: internal/api',
-    'client/gql.py:GQLClient': 'internal: core.Session.GQLGet / GQLPost',
-    'client/v11.py:Endpoint': 'internal: internal/api',
-    'client/v11.py:V11Client': 'internal: core.Session.Get / Post',
 }
 
 # Exception class -> Go sentinel (package.Name).
@@ -388,6 +393,8 @@ def upstream_classes(src):
 
 def resolve(idx, key, member, gotype):
     """-> (status, go) where status is ported / renamed / excluded / MISSING."""
+    if member in INTERNAL.get(key, {}):
+        return 'internal', INTERNAL[key][member]
     if member in EXCLUDED.get(key, {}):
         return 'excluded', EXCLUDED[key][member]
     target = MAP.get(key, {}).get(member)
@@ -411,6 +418,9 @@ def resolve(idx, key, member, gotype):
 def check_members(src, idx, rows):
     classes = upstream_classes(src)
     for key, (members, bases) in sorted(classes.items()):
+        if key in INTERNAL_CLASSES:
+            rows.append(('classes', key, '*', 'internal', INTERNAL_CLASSES[key]))
+            continue
         if key in EXCLUDED_CLASSES:
             rows.append(('classes', key, '*', 'excluded', EXCLUDED_CLASSES[key]))
             continue

@@ -67,6 +67,12 @@ func TestGetSpace(t *testing.T) {
 		ID: spacesTestID, State: SpaceStateRunning, Title: "Go time", MediaKey: "28_99", IsAvailableForReplay: true,
 		CreatedAt: 1700000000000, StartedAt: 1700000001000, ScheduledStart: 1700000002000,
 		HostUserID: "42", SpeakerIDs: []string{"7", "8"}, SharingIDs: []string{"sh1"}, ChatToken: "EMBEDDED", Raw: sp.Raw,
+		// The parts are views of Raw.
+		Metadata: sp.Raw["metadata"].(map[string]any), Participants: sp.Participants, Host: sp.Host, Chat: sp.Chat,
+		Tweet: sp.Tweet, Broadcast: sp.Broadcast, Sharings: sp.Sharings,
+	}
+	if len(sp.Participants) == 0 || len(sp.Sharings) != 2 { // the raw items, the empty one included
+		t.Errorf("parts not filled: participants %v, sharings %v", sp.Participants, sp.Sharings)
 	}
 	if !reflect.DeepEqual(sp, want) {
 		t.Fatalf("bad space:\n got %+v\nwant %+v", sp, want)
