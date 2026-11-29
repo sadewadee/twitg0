@@ -408,6 +408,9 @@ type Spaces struct {
 	retryDelay time.Duration
 	// chats are the chats Chat opened, for Close.
 	chats []*SpaceChat
+	// hostSessions are the host's chatman sessions by broadcast id, as
+	// recorded by the voice package's Host; RemoveAdmin falls back to them.
+	hostSessions map[string]string
 }
 
 // New returns the entry point for X Spaces. The value is cached on the
@@ -1159,12 +1162,36 @@ func (s *Spaces) AddAdmin(ctx context.Context, spaceID, userID string) error {
 
 // RemoveAdmin demotes a co-host back to a regular participant.
 // hostSessionUUID is the host's own chatman session, as returned by
-// Proxsee.ReconnectHost.
+// Proxsee.ReconnectHost; "" uses the one recorded for the Space by
+// SetHostSession (the voice package's Host records it).
 func (s *Spaces) RemoveAdmin(ctx context.Context, spaceID, userID, hostSessionUUID string) error {
 	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
+		if hostSessionUUID == "" {
+			hostSessionUUID = s.HostSession(id)
+		}
 		return s.Chatman.RemoveAdmin(ctx, id, hostSessionUUID, userID)
 	})
 }
+
+// SetHostSession records the host's chatman session of a broadcast.
+func (s *Spaces) SetHostSession(broadcastID, sessionUUID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostSessions == nil {
+		s.hostSessions = map[string]string{}
+	}
+	s.hostSessions[broadcastID] = sessionUUID
+}
+
+// HostSession is the host's chatman session recorded for a broadcast, or "".
+func (s *Spaces) HostSession(broadcastID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostSessions[broadcastID]
+}
+
+// Client is the client the Spaces value works for.
+func (s *Spaces) Client() *twitg0.Client { return s.c }
 
 // MuteSpeaker mutes the speaker behind a session.
 func (s *Spaces) MuteSpeaker(ctx context.Context, spaceID, sessionUUID string) error {
