@@ -47,7 +47,8 @@ const (
 // session is the transport, cookie store and transaction-id state shared by
 // Client and GuestClient.
 type session struct {
-	http      Doer
+	http      Doer // read through doer(): SetProxy swaps it
+	ownHTTP   bool // http was built by newDefaultHTTP
 	language  string
 	userAgent string
 	token     string
@@ -83,8 +84,8 @@ func WithUserAgent(ua string) Option {
 // or "socks5://host:1080". It has no effect together with WithHTTPClient.
 func WithProxy(proxyURL string) Option {
 	return func(s *session) error {
-		if _, err := url.Parse(proxyURL); err != nil {
-			return fmt.Errorf("twitg0: invalid proxy url: %w", err)
+		if u, err := url.Parse(proxyURL); err != nil || u.Host == "" {
+			return fmt.Errorf("twitg0: invalid proxy url %q", proxyURL)
 		}
 		s.proxy = proxyURL
 		return nil
@@ -110,30 +111,69 @@ func newSession(userAgent string, loggedOut bool, opts []Option) (*session, erro
 		}
 	}
 	if s.http == nil {
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		// HTTP/1.1 only, like httpx in the Python original. X's Cloudflare
-		// rules recognise Go's HTTP/2 fingerprint (SETTINGS, window size,
-		// pseudo-header order) and answer 403 with an HTML page on some
-		// paths - measured on UserByRestId: blocked over h2, fine over
-		// h1. A browser-shaped HTTP/2 needs the impersonate package.
-		tr.ForceAttemptHTTP2 = false
-		tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
-		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
-		if s.proxy != "" {
-			u, _ := url.Parse(s.proxy)
-			tr.Proxy = http.ProxyURL(u)
-		}
-		// No overall Timeout: it would also cut long-lived streams. Slow
-		// servers are bounded by the header timeout, callers by ctx.
-		tr.ResponseHeaderTimeout = 60 * time.Second
-		s.http = &http.Client{
-			Transport: tr,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		s.http = newDefaultHTTP(s.proxy)
+		s.ownHTTP = true
 	}
 	return s, nil
+}
+
+// newDefaultHTTP builds the client's own transport.
+func newDefaultHTTP(proxyURL string) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	// HTTP/1.1 only, like httpx in the Python original. X's Cloudflare
+	// rules recognise Go's HTTP/2 fingerprint (SETTINGS, window size,
+	// pseudo-header order) and answer 403 with an HTML page on some paths -
+	// measured on UserByRestId: blocked over h2, fine over h1. A
+	// browser-shaped HTTP/2 needs the impersonate package.
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	if proxyURL != "" {
+		u, _ := url.Parse(proxyURL)
+		tr.Proxy = http.ProxyURL(u)
+	}
+	// No overall Timeout: it would also cut long-lived streams. Slow
+	// servers are bounded by the header timeout, callers by ctx.
+	tr.ResponseHeaderTimeout = 60 * time.Second
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// Proxy returns the proxy URL the client was configured with, or "".
+func (s *session) Proxy() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.proxy
+}
+
+// SetProxy switches the proxy for subsequent requests; "" goes direct
+// (still honouring HTTPS_PROXY from the environment). It fails when the
+// client was given its own transport with WithHTTPClient - configure the
+// proxy on that transport instead.
+func (s *session) SetProxy(proxyURL string) error {
+	if proxyURL != "" {
+		if u, err := url.Parse(proxyURL); err != nil || u.Host == "" {
+			return fmt.Errorf("twitg0: invalid proxy url %q", proxyURL)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ownHTTP {
+		return errors.New("twitg0: the proxy belongs to the transport given to WithHTTPClient")
+	}
+	s.proxy = proxyURL
+	s.http = newDefaultHTTP(proxyURL)
+	return nil
+}
+
+func (s *session) doer() Doer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.http
 }
 
 // --- cookies ---
@@ -276,7 +316,7 @@ func (s *session) send(ctx context.Context, method, rawURL string, header http.H
 				req.Header.Set("Cookie", ch)
 			}
 		}
-		resp, err := s.http.Do(req)
+		resp, err := s.doer().Do(req)
 		if err != nil {
 			return nil, err
 		}

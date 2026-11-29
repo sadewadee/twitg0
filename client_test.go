@@ -132,3 +132,23 @@ func TestDefaultHeadersAndDecoding(t *testing.T) {
 		t.Errorf("httpx default headers missing: %v", h)
 	}
 }
+
+func TestSetProxy(t *testing.T) {
+	c, err := New(WithProxy("http://127.0.0.1:8080"))
+	if err != nil || c.Proxy() != "http://127.0.0.1:8080" {
+		t.Fatal(c.Proxy(), err)
+	}
+	if err := c.SetProxy("socks5://127.0.0.1:1080"); err != nil || c.Proxy() != "socks5://127.0.0.1:1080" {
+		t.Fatal(c.Proxy(), err)
+	}
+	if err := c.SetProxy("not a url"); err == nil {
+		t.Error("an invalid proxy must be refused")
+	}
+	if _, err := New(WithProxy("not a url")); err == nil {
+		t.Error("an invalid proxy must be refused")
+	}
+	own, _ := newTestClient(t)
+	if err := own.SetProxy("http://127.0.0.1:8080"); err == nil {
+		t.Error("SetProxy must not silently do nothing on a custom transport")
+	}
+}
