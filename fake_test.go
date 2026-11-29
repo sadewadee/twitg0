@@ -19,6 +19,8 @@ type fakeX struct {
 	routes []fakeRoute
 	// calls records every API request (handshake fetches excluded).
 	calls []fakeCall
+	// encoding, when set, is sent as Content-Encoding on API responses.
+	encoding string
 }
 
 type fakeRoute struct {
@@ -129,7 +131,16 @@ func (f *fakeX) Do(req *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	routes := append([]fakeRoute(nil), f.routes...)
+	encoding := f.encoding
 	f.mu.Unlock()
+	if encoding != "" {
+		plain := respond
+		respond = func(status int, body string) (*http.Response, error) {
+			resp, err := plain(status, body)
+			resp.Header.Set("Content-Encoding", encoding)
+			return resp, err
+		}
+	}
 	for _, r := range routes {
 		if strings.Contains(req.Method+" "+u, r.match) {
 			if r.fn != nil {

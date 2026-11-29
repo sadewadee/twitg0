@@ -1,6 +1,8 @@
 package twitg0
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"strings"
@@ -110,5 +112,23 @@ func TestResultOverflow(t *testing.T) {
 	}
 	if len(got) != 7 || fetched != 1 {
 		t.Fatalf("got %v after %d fetches", got, fetched)
+	}
+}
+
+func TestDefaultHeadersAndDecoding(t *testing.T) {
+	c, fx := newTestClient(t)
+	var zbuf bytes.Buffer
+	zw := gzip.NewWriter(&zbuf)
+	zw.Write([]byte(userJSON))
+	zw.Close()
+	fx.onFunc("UserByScreenName", func(fakeCall) (int, string) { return 200, zbuf.String() })
+	fx.encoding = "gzip"
+	u, err := c.GetUserByScreenName(context.Background(), "gopher")
+	if err != nil || u.ID != "42" {
+		t.Fatalf("gzip body not decoded: %v %+v", err, u)
+	}
+	h := fx.last("UserByScreenName").Header
+	if h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "gzip, deflate" || h.Get("Connection") != "keep-alive" {
+		t.Errorf("httpx default headers missing: %v", h)
 	}
 }

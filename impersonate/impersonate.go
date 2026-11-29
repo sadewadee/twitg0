@@ -1,66 +1,63 @@
-// Package impersonate provides an HTTP client whose TLS handshake looks like
-// Chrome's, for use with twitg0.WithHTTPClient.
+// Package impersonate provides an HTTP client that looks like a real
+// browser on the wire, for use with twitg0.WithHTTPClient.
 //
-// Some X edges answer 403 with a Cloudflare page to clients whose TLS
-// fingerprint is not a browser's - Go's among them. This client sends
-// Chrome's ClientHello (via uTLS) and speaks HTTP/2 like Chrome does.
+// Some X edges answer 403 with a Cloudflare page to clients that are not
+// browsers at the TLS layer - Go's own client among them. This package is
+// the counterpart of twifork's `impersonate=` option (curl_cffi): it
+// reproduces a browser's TLS ClientHello and its HTTP/2 fingerprint
+// (SETTINGS, window size, pseudo-header order).
 //
-//	hc, err := impersonate.Chrome()
-//	client, err := twitg0.New(twitg0.WithHTTPClient(hc))
+//	chrome, err := impersonate.New("chrome124") // or impersonate.Chrome()
+//	client, err := twitg0.New(twitg0.WithHTTPClient(chrome))
 //
-// What it does not do: it does not reproduce Chrome's HTTP/2 SETTINGS and
-// header order, only the TLS layer. And it cannot help when the block is on
-// the IP address (datacenter ranges) rather than the fingerprint.
+// No fingerprint helps when the block is on the IP address, as it often is
+// for datacenter ranges.
 package impersonate
 
 import (
-	"bufio"
-	"context"
-	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"sync"
+	"sort"
+	"strings"
 	"time"
 
-	utls "github.com/refraction-networking/utls"
-	"golang.org/x/net/http2"
+	fhttp "github.com/bogdanfinn/fhttp"
+	tlsclient "github.com/bogdanfinn/tls-client"
+	"github.com/bogdanfinn/tls-client/profiles"
 	"golang.org/x/net/proxy"
 )
 
-// Client is an HTTP client with a browser TLS fingerprint. It follows no
+// Client is an HTTP client with a browser fingerprint. It follows no
 // redirects and keeps no cookies, which is the contract twitg0 expects of
 // its transport. It is safe for concurrent use.
 type Client struct {
-	hello   utls.ClientHelloID
-	proxy   func(*http.Request) (*url.URL, error)
-	roots   *x509.CertPool
-	timeout time.Duration
+	hc tlsclient.HttpClient
+}
 
-	h2 *http2.Transport
-	h1 *http.Transport
-	// h1Hosts remembers the hosts that did not negotiate HTTP/2.
-	h1Hosts sync.Map
+type config struct {
+	proxy    string
+	proxySet bool
+	roots    *x509.CertPool
 }
 
 // Option configures a Client.
-type Option func(*Client) error
+type Option func(*config) error
 
-// WithProxy routes connections through a proxy: http://, https:// (CONNECT)
-// or socks5:// / socks5h://, with optional user:pass. Without it the
-// HTTPS_PROXY / NO_PROXY environment variables are honoured, as net/http
-// does.
+// WithProxy routes requests through a proxy: http://, https:// (CONNECT)
+// or socks5://, with optional user:pass. Pass "" for a direct connection.
+// Without this option the HTTPS_PROXY / NO_PROXY environment variables
+// apply, as they do for net/http.
 func WithProxy(proxyURL string) Option {
-	return func(c *Client) error {
-		u, err := url.Parse(proxyURL)
-		if err != nil || u.Host == "" {
-			return fmt.Errorf("impersonate: invalid proxy url %q", proxyURL)
+	return func(c *config) error {
+		if proxyURL != "" {
+			if u, err := url.Parse(proxyURL); err != nil || u.Host == "" {
+				return fmt.Errorf("impersonate: invalid proxy url %q", proxyURL)
+			}
 		}
-		c.proxy = http.ProxyURL(u)
+		c.proxy, c.proxySet = proxyURL, true
 		return nil
 	}
 }
@@ -69,206 +66,132 @@ func WithProxy(proxyURL string) Option {
 // networks that re-terminate TLS with their own CA. The default is the
 // system pool.
 func WithRootCAs(pool *x509.CertPool) Option {
-	return func(c *Client) error { c.roots = pool; return nil }
+	return func(c *config) error { c.roots = pool; return nil }
 }
 
-// WithDialTimeout bounds connecting and the TLS handshake (default 30s).
-func WithDialTimeout(d time.Duration) Option {
-	return func(c *Client) error { c.timeout = d; return nil }
+// Chrome returns a Client that impersonates a recent Chrome.
+func Chrome(opts ...Option) (*Client, error) { return newClient(profiles.Chrome_146, opts) }
+
+// Firefox returns a Client that impersonates a recent Firefox.
+func Firefox(opts ...Option) (*Client, error) { return newClient(profiles.Firefox_147, opts) }
+
+// Safari returns a Client that impersonates Safari on iOS.
+func Safari(opts ...Option) (*Client, error) { return newClient(profiles.Safari_IOS_18_5, opts) }
+
+// New returns a Client that impersonates the named browser build. Names
+// are accepted both the curl_cffi way ("chrome124", as passed to twifork's
+// impersonate=) and with an underscore ("chrome_124"); Profiles lists them.
+func New(profile string, opts ...Option) (*Client, error) {
+	p, ok := lookup(profile)
+	if !ok {
+		return nil, fmt.Errorf("impersonate: unknown profile %q (known: %s)", profile, strings.Join(Profiles(), ", "))
+	}
+	return newClient(p, opts)
 }
 
-// Chrome returns a Client that presents a recent Chrome's TLS fingerprint.
-func Chrome(opts ...Option) (*Client, error) {
-	return newClient(utls.HelloChrome_Auto, opts)
+// Profiles returns the names New accepts, sorted.
+func Profiles() []string {
+	names := make([]string, 0, len(profiles.MappedTLSClients))
+	for name := range profiles.MappedTLSClients {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
-// Firefox returns a Client that presents a recent Firefox's TLS fingerprint.
-func Firefox(opts ...Option) (*Client, error) {
-	return newClient(utls.HelloFirefox_Auto, opts)
+func lookup(name string) (profiles.ClientProfile, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if p, ok := profiles.MappedTLSClients[name]; ok {
+		return p, true
+	}
+	// "chrome124" -> "chrome_124": insert the underscore before the version.
+	if i := strings.IndexAny(name, "0123456789"); i > 0 && name[i-1] != '_' {
+		if p, ok := profiles.MappedTLSClients[name[:i]+"_"+name[i:]]; ok {
+			return p, true
+		}
+	}
+	return profiles.ClientProfile{}, false
 }
 
-func newClient(hello utls.ClientHelloID, opts []Option) (*Client, error) {
-	c := &Client{hello: hello, proxy: http.ProxyFromEnvironment, timeout: 30 * time.Second}
+func newClient(profile profiles.ClientProfile, opts []Option) (*Client, error) {
+	var cfg config
 	for _, o := range opts {
-		if err := o(c); err != nil {
+		if err := o(&cfg); err != nil {
 			return nil, err
 		}
 	}
-	c.h2 = &http2.Transport{
-		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-			conn, proto, err := c.dialTLS(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			if proto != http2.NextProtoTLS {
-				conn.Close()
-				c.h1Hosts.Store(addr, true)
-				return nil, errNotH2
-			}
-			return conn, nil
-		},
-		ReadIdleTimeout: 30 * time.Second, // notice dead connections
-	}
-	c.h1 = &http.Transport{
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, _, err := c.dialTLS(ctx, network, addr)
-			return conn, err
-		},
-		Proxy:                 c.proxy, // plain http:// requests only
-		ResponseHeaderTimeout: 60 * time.Second,
-	}
-	return c, nil
-}
-
-var errNotH2 = errors.New("impersonate: server did not negotiate HTTP/2")
-
-// Do sends the request. Redirects are returned to the caller, not followed.
-func (c *Client) Do(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme != "https" {
-		return c.h1.RoundTrip(req)
-	}
-	if _, ok := c.h1Hosts.Load(canonicalAddr(req.URL)); ok {
-		return c.h1.RoundTrip(req)
-	}
-	resp, err := c.h2.RoundTrip(req)
-	if err == nil || !errors.Is(err, errNotH2) {
-		return resp, err
-	}
-	// The dial failed before anything was written, so the body is intact
-	// unless it was a one-shot reader that the transport already wrapped.
-	if req.Body != nil && req.Body != http.NoBody {
-		if req.GetBody == nil {
-			return nil, err
+	if !cfg.proxySet {
+		// The underlying client takes one proxy for everything, so the
+		// environment is resolved once, for the host this is used with.
+		if u, err := http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: "x.com"}}); err == nil && u != nil {
+			cfg.proxy = u.String()
 		}
-		body, gerr := req.GetBody()
-		if gerr != nil {
-			return nil, gerr
-		}
-		req = req.Clone(req.Context())
-		req.Body = body
 	}
-	return c.h1.RoundTrip(req)
-}
-
-// CloseIdleConnections closes connections that are not in use.
-func (c *Client) CloseIdleConnections() {
-	c.h2.CloseIdleConnections()
-	c.h1.CloseIdleConnections()
-}
-
-func canonicalAddr(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		port = "443"
+	options := []tlsclient.HttpClientOption{
+		tlsclient.WithClientProfile(profile),
+		tlsclient.WithNotFollowRedirects(),
+		// No overall timeout: it would cut long-lived streams. Callers
+		// bound requests with their context.
+		tlsclient.WithTimeoutSeconds(0),
+		// HTTP/3 does not survive most proxies and X serves HTTP/2 fine.
+		tlsclient.WithDisableHttp3(),
 	}
-	return net.JoinHostPort(u.Hostname(), port)
-}
-
-// dialTLS connects to addr (through the proxy, if any), performs the
-// browser-shaped handshake and reports the negotiated ALPN protocol.
-func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, string, error) {
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, "", err
-	}
-	raw, err := c.dialRaw(ctx, network, addr)
-	if err != nil {
-		return nil, "", err
-	}
-	uconn := utls.UClient(raw, &utls.Config{ServerName: host, RootCAs: c.roots}, c.hello)
-	if err := uconn.HandshakeContext(ctx); err != nil {
-		raw.Close()
-		return nil, "", fmt.Errorf("impersonate: tls handshake with %s: %w", addr, err)
-	}
-	return uconn, uconn.ConnectionState().NegotiatedProtocol, nil
-}
-
-func (c *Client) dialRaw(ctx context.Context, network, addr string) (net.Conn, error) {
-	var d net.Dialer
-	pu, err := c.proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: addr}})
-	if err != nil {
-		return nil, err
-	}
-	if pu == nil {
-		return d.DialContext(ctx, network, addr)
-	}
-	switch pu.Scheme {
-	case "socks5", "socks5h":
-		var auth *proxy.Auth
-		if pu.User != nil {
-			pass, _ := pu.User.Password()
-			auth = &proxy.Auth{User: pu.User.Username(), Password: pass}
-		}
-		sd, err := proxy.SOCKS5("tcp", pu.Host, auth, &d)
+	if cfg.proxy != "" {
+		dialer, err := newProxyDialer(cfg.proxy)
 		if err != nil {
 			return nil, err
 		}
-		return sd.(proxy.ContextDialer).DialContext(ctx, network, addr)
-	case "http", "https":
-		return dialConnect(ctx, &d, pu, addr)
+		// A factory rather than the library's own proxy option: that one
+		// ties the tunnel's dial timeout to the overall request timeout,
+		// which is off here.
+		options = append(options, tlsclient.WithProxyDialerFactory(
+			func(string, time.Duration, *net.TCPAddr, fhttp.Header, tlsclient.Logger) (proxy.ContextDialer, error) {
+				return dialer, nil
+			}))
 	}
-	return nil, fmt.Errorf("impersonate: unsupported proxy scheme %q", pu.Scheme)
+	if cfg.roots != nil {
+		options = append(options, tlsclient.WithTransportOptions(&tlsclient.TransportOptions{RootCAs: cfg.roots}))
+	}
+	hc, err := tlsclient.NewHttpClient(tlsclient.NewNoopLogger(), options...)
+	if err != nil {
+		return nil, fmt.Errorf("impersonate: %w", err)
+	}
+	return &Client{hc: hc}, nil
 }
 
-// dialConnect opens a tunnel to addr through an HTTP(S) proxy.
-func dialConnect(ctx context.Context, d *net.Dialer, pu *url.URL, addr string) (net.Conn, error) {
-	paddr := pu.Host
-	if pu.Port() == "" {
-		paddr = net.JoinHostPort(pu.Hostname(), map[string]string{"http": "80", "https": "443"}[pu.Scheme])
-	}
-	conn, err := d.DialContext(ctx, "tcp", paddr)
+// Do sends the request. Redirects are returned to the caller, not followed.
+func (c *Client) Do(req *http.Request) (*http.Response, error) {
+	freq, err := fhttp.NewRequestWithContext(req.Context(), req.Method, req.URL.String(), req.Body)
 	if err != nil {
 		return nil, err
 	}
-	if pu.Scheme == "https" {
-		// The hop to the proxy is ordinary TLS; only the tunnelled
-		// handshake needs the browser fingerprint.
-		tc := tls.Client(conn, &tls.Config{ServerName: pu.Hostname()})
-		if err := tc.HandshakeContext(ctx); err != nil {
-			conn.Close()
-			return nil, err
-		}
-		conn = tc
+	freq.ContentLength = req.ContentLength
+	freq.GetBody = req.GetBody
+	if req.Host != "" {
+		freq.Host = req.Host
 	}
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
-		defer conn.SetDeadline(time.Time{})
+	for k, v := range req.Header {
+		freq.Header[k] = append([]string(nil), v...)
 	}
-	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n"
-	if pu.User != nil {
-		pass, _ := pu.User.Password()
-		cred := base64.StdEncoding.EncodeToString([]byte(pu.User.Username() + ":" + pass))
-		req += "Proxy-Authorization: Basic " + cred + "\r\n"
-	}
-	if _, err := conn.Write([]byte(req + "\r\n")); err != nil {
-		conn.Close()
+	fresp, err := c.hc.Do(freq)
+	if err != nil {
 		return nil, err
 	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("impersonate: proxy CONNECT: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		conn.Close()
-		return nil, fmt.Errorf("impersonate: proxy refused CONNECT to %s: %s", addr, resp.Status)
-	}
-	if br.Buffered() > 0 {
-		// The proxy sent tunnel bytes along with its answer; keep them.
-		return &bufferedConn{Conn: conn, r: br}, nil
-	}
-	return conn, nil
+	return &http.Response{
+		Status:           fresp.Status,
+		StatusCode:       fresp.StatusCode,
+		Proto:            fresp.Proto,
+		ProtoMajor:       fresp.ProtoMajor,
+		ProtoMinor:       fresp.ProtoMinor,
+		Header:           http.Header(fresp.Header),
+		Body:             fresp.Body,
+		ContentLength:    fresp.ContentLength,
+		TransferEncoding: fresp.TransferEncoding,
+		Uncompressed:     fresp.Uncompressed,
+		Trailer:          http.Header(fresp.Trailer),
+		Request:          req,
+	}, nil
 }
 
-type bufferedConn struct {
-	net.Conn
-	r *bufio.Reader
-}
-
-func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
+// CloseIdleConnections closes connections that are not in use.
+func (c *Client) CloseIdleConnections() { c.hc.CloseIdleConnections() }

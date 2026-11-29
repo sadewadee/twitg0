@@ -2,7 +2,11 @@ package twitg0
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,6 +111,14 @@ func newSession(userAgent string, loggedOut bool, opts []Option) (*session, erro
 	}
 	if s.http == nil {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
+		// HTTP/1.1 only, like httpx in the Python original. X's Cloudflare
+		// rules recognise Go's HTTP/2 fingerprint (SETTINGS, window size,
+		// pseudo-header order) and answer 403 with an HTML page on some
+		// paths - measured on UserByRestId: blocked over h2, fine over
+		// h1. A browser-shaped HTTP/2 needs the impersonate package.
+		tr.ForceAttemptHTTP2 = false
+		tr.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
+		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 		if s.proxy != "" {
 			u, _ := url.Parse(s.proxy)
 			tr.Proxy = http.ProxyURL(u)
@@ -205,6 +217,36 @@ func (s *session) storeResponseCookies(resp *http.Response) {
 
 // --- transport ---
 
+var defaultHeaders = map[string]string{
+	"Accept":          "*/*",
+	"Accept-Encoding": "gzip, deflate",
+	"Connection":      "keep-alive",
+}
+
+// decodeBody undoes the content encodings asked for in defaultHeaders.
+// Asking for them explicitly turns off net/http's transparent gzip, so it
+// is done here; a transport that already decoded the body has dropped the
+// Content-Encoding header and is left alone.
+func decodeBody(encoding string, data []byte) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "gzip", "x-gzip":
+		zr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		return io.ReadAll(zr)
+	case "deflate":
+		// "deflate" is zlib by the RFC, raw DEFLATE in the wild.
+		if zr, err := zlib.NewReader(bytes.NewReader(data)); err == nil {
+			if out, err := io.ReadAll(zr); err == nil {
+				return out, nil
+			}
+		}
+		return io.ReadAll(flate.NewReader(bytes.NewReader(data)))
+	}
+	return data, nil
+}
+
 // send performs one request without any API semantics: no transaction id,
 // no error mapping. Cookies are attached for x.com hosts only.
 func (s *session) send(ctx context.Context, method, rawURL string, header http.Header, body []byte, follow bool) (*Response, error) {
@@ -220,6 +262,14 @@ func (s *session) send(ctx context.Context, method, rawURL string, header http.H
 		for k, v := range header {
 			req.Header[k] = append([]string(nil), v...)
 		}
+		// The headers httpx adds to every request in the Python original;
+		// a request without them is one more thing that sets a client
+		// apart from the one X's edge has always seen.
+		for k, v := range defaultHeaders {
+			if req.Header.Get(k) == "" {
+				req.Header.Set(k, v)
+			}
+		}
 		isCookieHost := cookieHost(req.URL.Hostname())
 		if isCookieHost {
 			if ch := s.cookieHeader(); ch != "" {
@@ -232,6 +282,9 @@ func (s *session) send(ctx context.Context, method, rawURL string, header http.H
 		}
 		data, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		if err == nil {
+			data, err = decodeBody(resp.Header.Get("Content-Encoding"), data)
+		}
 		if err != nil {
 			return nil, err
 		}
