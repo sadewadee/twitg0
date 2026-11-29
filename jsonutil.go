@@ -1,24 +1,14 @@
 package twitg0
 
 import (
-	"bytes"
 	"encoding/json"
 	"strconv"
 )
 
 // X's payloads are deep, irregular and change shape without notice, so the
 // client walks them as generic JSON instead of binding structs. Numbers are
-// decoded as json.Number so 64-bit ids survive.
-
-func decodeJSON(b []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	return v, nil
-}
+// decoded as json.Number so 64-bit ids survive. decodeJSON (jsonorder.go)
+// also remembers the order of each object's keys for findAll.
 
 // dig walks nested maps (string keys) and slices (int keys). It returns nil
 // as soon as a step is missing or of the wrong type.
@@ -138,11 +128,9 @@ func firstNonEmpty(vals ...string) string {
 }
 
 // findAll collects every value stored under key anywhere in v, depth first
-// in document order. With one set it stops at the first match.
-//
-// Go maps do not preserve JSON key order, so "first" among sibling keys is
-// not the document's first. Callers only rely on it where the key is unique
-// along the path.
+// in document order. With one set it stops at the first match. Document
+// order holds for trees built by decodeJSON; maps built in code are walked
+// in sorted key order.
 func findAll(v any, key string, one bool) []any {
 	var out []any
 	var rec func(any) bool
@@ -155,7 +143,7 @@ func findAll(v any, key string, one bool) []any {
 					return true
 				}
 			}
-			for _, k := range sortedKeys(x) {
+			for _, k := range orderedKeys(x) {
 				if rec(x[k]) {
 					return true
 				}
