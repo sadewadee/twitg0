@@ -163,9 +163,13 @@ func TestGetUserTweetsEdges(t *testing.T) {
 
 	// The type is matched case-insensitively, like the Python original.
 	fx.on("/Likes?", timelineUserJSON(timelineAddEntriesJSON(tweetReadEntryJSON("tweet-1", tweetReadItemContentJSON("1", "X", "Tweet")))))
-	page, err := (&User{ID: "U", client: c}).GetTweets(ctx, "likes", 20)
+	page, err := (&User{ID: "U", client: c}).GetTweets(ctx, "likes", 0, "CUR")
 	if err != nil || tweetReadIDs(page.Items) != "1" || page.NextCursor != "" {
 		t.Fatalf("likes = %v, %v", page, err)
+	}
+	// Without a count twifork's default of 40 is sent.
+	if v := tweetReadVars(t, fx.last("/Likes?")); v["count"] != float64(40) || v["cursor"] != "CUR" || v["userId"] != "U" {
+		t.Errorf("variables = %v", v)
 	}
 
 	if _, err = c.GetUserTweets(ctx, "U", "Bzdura", 20, ""); err == nil || !strings.Contains(err.Error(), "Tweets, Replies, Media, Likes") {
@@ -211,6 +215,25 @@ func TestGetUserHighlightsTweets(t *testing.T) {
 	if page, err = c.GetUserHighlightsTweets(ctx, "U", 20, ""); err != nil || page.Len() != 0 {
 		t.Fatalf("empty = %v, %v", page, err)
 	}
+
+	// An entry without a readable tweet keeps its place as a nil item, like
+	// the None twifork leaves there; the last cursor of a kind wins; and
+	// without a count twifork's default of 20 is sent.
+	fx.on("UserHighlightsTweets", timelineUserJSON(timelineAddEntriesJSON(
+		tweetReadCursorJSON("cursor-bottom-0", "STALE"),
+		tweetReadEntryJSON("tweet-1", tweetReadItemContentJSON("1", "U", "Tweet")),
+		tweetReadEntryJSON("tweet-2", `{"itemType":"TimelineTweet","tweet_results":{"result":{"__typename":"TweetTombstone"}}}`),
+		tweetReadEntryJSON("tweet-3", `{"itemType":"TimelineTweet","tweet_results":{}}`),
+		tweetReadEntryJSON("promoted-tweet-9", tweetReadItemContentJSON("9", "AD", "Tweet")),
+		tweetReadEntryJSON("tweet-4", tweetReadItemContentJSON("4", "U", "Tweet")),
+		tweetReadCursorJSON("cursor-bottom-1", "BOTTOM"))))
+	page, err = c.GetUserHighlightsTweets(ctx, "U", 0, "")
+	if err != nil || tweetReadIDs(page.Items) != "1,nil,nil,4" || page.NextCursor != "BOTTOM" || page.PreviousCursor != "" {
+		t.Fatalf("page = %s next %q, %v", tweetReadIDs(page.Items), page.NextCursor, err)
+	}
+	if v := tweetReadVars(t, fx.last("UserHighlightsTweets")); v["count"] != float64(20) {
+		t.Errorf("variables = %v", v)
+	}
 }
 
 func timelineHomeJSON(entries ...string) string {
@@ -245,7 +268,7 @@ func TestGetTimeline(t *testing.T) {
 		return 200, timelineHomeJSON(timelineHomeEntries("BOTTOM")...)
 	})
 
-	page, err := c.GetTimeline(ctx, 2, nil, "")
+	page, err := c.GetTimeline(ctx, nil, 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +303,7 @@ func TestGetLatestTimeline(t *testing.T) {
 	ctx := context.Background()
 	fx.on("POST https://x.com/i/api/graphql/U0cdisy7QFIoTfu3-Okw0A/HomeLatestTimeline", timelineHomeJSON(timelineHomeEntries("BOTTOM")...))
 
-	page, err := c.GetLatestTimeline(ctx, 20, []string{"8", "9"}, "CUR")
+	page, err := c.GetLatestTimeline(ctx, []string{"8", "9"}, 0, "CUR")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +316,8 @@ func TestGetLatestTimeline(t *testing.T) {
 		}
 	}
 	v := getMap(timelineBody(t, fx.last("/HomeLatestTimeline")), "variables")
-	if seen := getStrSlice(v, "seenTweetIds"); strings.Join(seen, ",") != "8,9" || v["cursor"] != "CUR" {
+	// Without a count twifork's default of 20 is sent.
+	if seen := getStrSlice(v, "seenTweetIds"); strings.Join(seen, ",") != "8,9" || v["cursor"] != "CUR" || getInt(v, "count") != 20 {
 		t.Errorf("variables = %v", v)
 	}
 
@@ -307,7 +331,7 @@ func TestGetLatestTimeline(t *testing.T) {
 	}
 
 	fx.on("/HomeLatestTimeline", `{"data":{"home":{}}}`)
-	if page, err = c.GetLatestTimeline(ctx, 20, nil, ""); err != nil || page.Len() != 0 || page.NextCursor != "" {
+	if page, err = c.GetLatestTimeline(ctx, nil, 20, ""); err != nil || page.Len() != 0 || page.NextCursor != "" {
 		t.Fatalf("empty = %v, %v", page, err)
 	}
 }

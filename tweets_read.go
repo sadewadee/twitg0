@@ -24,12 +24,16 @@ func tweetReadDisplayType(entry any) string {
 // tweetReadTrailingCursor is the cursor of the last entry when that entry is
 // a cursor at all. X serves it as either content.itemContent.value (legacy)
 // or a flat content.value (TimelineTimelineCursor without the itemContent
-// wrapper); lastCursor reads both.
+// wrapper); the legacy place is read first.
 func tweetReadTrailingCursor(entries []any) string {
 	if !strings.HasPrefix(getStr(entries, -1, "entryId"), "cursor") {
 		return ""
 	}
-	return lastCursor(entries)
+	content := getMap(entries, -1, "content")
+	if has(content, "itemContent", "value") {
+		return getStr(content, "itemContent", "value")
+	}
+	return getStr(content, "value")
 }
 
 func (c *Client) tweetDetail(ctx context.Context, tweetID, cursor string) (any, error) {
@@ -229,9 +233,9 @@ func tweetReadAuthorID(t *Tweet) string {
 	return t.User.ID
 }
 
-// GetTweetsByIDs fetches several tweets in one request. Tweets X does not
-// return (deleted, protected, tombstoned) are left out, so the result can be
-// shorter than ids.
+// GetTweetsByIDs fetches several tweets in one request. The result has one
+// entry per result X sends, in X's order; the entry of a tweet X does not
+// hand out (deleted, protected, tombstoned) is nil, so check before use.
 func (c *Client) GetTweetsByIDs(ctx context.Context, ids []string) ([]*Tweet, error) {
 	if ids == nil {
 		ids = []string{}
@@ -246,11 +250,10 @@ func (c *Client) GetTweetsByIDs(ctx context.Context, ids []string) ([]*Tweet, er
 	if err != nil {
 		return nil, err
 	}
-	var tweets []*Tweet
-	for _, r := range getSlice(resp, "data", "tweetResult") {
-		if t := tweetFromData(c, r); t != nil {
-			tweets = append(tweets, t)
-		}
+	results := getSlice(resp, "data", "tweetResult")
+	tweets := make([]*Tweet, 0, len(results))
+	for _, r := range results {
+		tweets = append(tweets, tweetFromData(c, r))
 	}
 	return tweets, nil
 }
@@ -276,6 +279,9 @@ func (c *Client) GetSimilarTweets(ctx context.Context, tweetID string) ([]*Tweet
 // tweetEngagements lists the users behind one kind of engagement with a
 // tweet; endpoint picks which (retweeters, favoriters).
 func (c *Client) tweetEngagements(ctx context.Context, endpoint, tweetID string, count int, cursor string) (*Result[*User], error) {
+	if count <= 0 {
+		count = 40
+	}
 	v := vars{"tweetId": tweetID, "count": count, "includePromotedContent": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -306,12 +312,14 @@ func (c *Client) tweetEngagements(ctx context.Context, endpoint, tweetID string,
 	}), nil
 }
 
-// GetRetweeters lists the users who retweeted a tweet.
+// GetRetweeters lists the users who retweeted a tweet; a count of 0 asks
+// for 40.
 func (c *Client) GetRetweeters(ctx context.Context, tweetID string, count int, cursor string) (*Result[*User], error) {
 	return c.tweetEngagements(ctx, gqlRetweeters, tweetID, count, cursor)
 }
 
-// GetFavoriters lists the users who liked a tweet.
+// GetFavoriters lists the users who liked a tweet; a count of 0 asks for
+// 40.
 func (c *Client) GetFavoriters(ctx context.Context, tweetID string, count int, cursor string) (*Result[*User], error) {
 	return c.tweetEngagements(ctx, gqlFavoriters, tweetID, count, cursor)
 }
