@@ -25,6 +25,8 @@ python3 tools/sync_upstream.py /path/to/checkout
 gofmt -w internal/api && go test ./...
 ```
 
+Then check nothing is left behind: `python3 tools/coverage.py /path/to/checkout` maps every endpoint, feature map, exception and class member of the reference onto its Go counterpart (parsing only, never executing it) and exits 1 on anything missing; `--markdown FILE` writes the full map. New members go into `CLIENT_MAP`/`MAP` or `EXCLUDED` (with a reason) in that script.
+
 `internal/api/constants.go` and `internal/api/endpoints.go` are **generated — do not hand-edit**; `UPSTREAM` records the reference commit last synced. A newly synced endpoint or feature map still needs a Go caller written by hand.
 
 ## Architecture
