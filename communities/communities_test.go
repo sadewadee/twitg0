@@ -41,7 +41,7 @@ func TestGetCommunity(t *testing.T) {
 		cm.CreatedAt != 1639601330717 || !cm.IsPinned || cm.Banner["original_img_url"] != "banner.png" {
 		t.Fatalf("bad community: %+v", cm)
 	}
-	if strings.Join(cm.MembersFacepile, ",") != "a.png,b.png" {
+	if strings.Join(cm.MembersFacepile, ",") != "a.png,b.png," {
 		t.Errorf("facepile = %v", cm.MembersFacepile)
 	}
 	if cm.Creator == nil || cm.Creator.ID != "123" || cm.Creator.ScreenName != "creator" || !cm.Creator.Verified || cm.Creator.User != nil {
@@ -335,4 +335,62 @@ func TestSearchCommunityTweet(t *testing.T) {
 	fakex.BlcWantVars(t, fx.Last("/CommunityTweetSearchModuleQuery?"), `{"count":20,"query":"generics","communityId":"77",
 	 "includePromotedContent":false,"withBirdwatchNotes":true,"withVoice":false,"isListMemberTargetUserId":"0",
 	 "withCommunity":false,"withSafetyModeUserFields":true,"cursor":"BOT"}`)
+}
+
+// The community is read by path: a decoy `result` before communityResults
+// must not be taken for it.
+func TestGetCommunityDecoy(t *testing.T) {
+	c, fx := fakex.NewClient(t)
+	fx.On("/CommunityQuery?", `{"data":{"aaa":{"result":{"rest_id":"decoy","name":"x"}},"communityResults":{"result":`+communityJSON+`}}}`)
+	cm, err := Get(context.Background(), c, "77")
+	if err != nil || cm.ID != "77" {
+		t.Fatalf("got %v, %v", cm, err)
+	}
+}
+
+// Lookups twifork raises NotFound for are ErrNotFound, with or without an
+// errors array in the answer.
+func TestCommunityNotFound(t *testing.T) {
+	c, fx := fakex.NewClient(t)
+	ctx := context.Background()
+	fx.On("/CommunityQuery?", `{"errors":[{"message":"boom"}],"data":{}}`)
+	if _, err := Get(ctx, c, "1"); !errors.Is(err, twitg0.ErrNotFound) {
+		t.Errorf("Get: want ErrNotFound, got %v", err)
+	}
+	fx.On("/RequestToJoinCommunity", `{"data":{}}`)
+	if _, err := RequestToJoin(ctx, c, "1", ""); !errors.Is(err, twitg0.ErrNotFound) {
+		t.Errorf("RequestToJoin: want ErrNotFound, got %v", err)
+	}
+	fx.On("/JoinCommunity", `{"data":{"community_join":{}}}`)
+	if _, err := Join(ctx, c, "1"); !errors.Is(err, twitg0.ErrNotFound) {
+		t.Errorf("Join: want ErrNotFound, got %v", err)
+	}
+}
+
+// A count of 0 sends the default of the call: 40 for the tabs, 20 for the
+// rest.
+func TestCommunityDefaultCounts(t *testing.T) {
+	c, fx := fakex.NewClient(t)
+	ctx := context.Background()
+	fx.On("/CommunityTweetsTimeline?", fakex.BlcTimeline(fakex.BlcTweetEntry("tweet-1", "1")))
+	fx.On("/CommunitiesMainPageTimeline?", fakex.BlcTimeline(fakex.BlcTweetEntry("tweet-1", "1")))
+	fx.On("/CommunityTweetSearchModuleQuery?", fakex.BlcTimeline(fakex.BlcTweetEntry("tweet-1", "1")))
+	if _, err := GetTweets(ctx, c, "77", CommunityTweetsLatest, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.Last("/CommunityTweetsTimeline?").Query["variables"]; !strings.Contains(v, `"count":40`) {
+		t.Errorf("tweets variables = %s", v)
+	}
+	if _, err := GetTimeline(ctx, c, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.Last("/CommunitiesMainPageTimeline?").Query["variables"]; !strings.Contains(v, `"count":20`) {
+		t.Errorf("timeline variables = %s", v)
+	}
+	if _, err := SearchTweets(ctx, c, "77", "q", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.Last("/CommunityTweetSearchModuleQuery?").Query["variables"]; !strings.Contains(v, `"count":20`) {
+		t.Errorf("search variables = %s", v)
+	}
 }

@@ -53,20 +53,16 @@ func TestBookmarkMutations(t *testing.T) {
 		fakex.BlcWantVars(t, call, s.vars)
 	}
 
-	// A refusal arrives with status 200.
+	// "Already bookmarked" arrives with status 200 and an errors array;
+	// like twifork, that is not reported as a failure.
 	fx.On("/CreateBookmark", `{"errors":[{"message":"You have already bookmarked this Tweet","code":405}],"data":{}}`)
-	err := Add(ctx, c, "1", "")
-	var apiErr *twitg0.APIError
-	if !errors.As(err, &apiErr) || !errors.Is(err, twitg0.ErrTwitter) || apiErr.Code != 405 || !strings.Contains(apiErr.Message, "already bookmarked") {
-		t.Fatalf("want ErrTwitter code 405, got %v", err)
+	if err := Add(ctx, c, "1", ""); err != nil {
+		t.Fatalf("a 200 answer must be a success, got %v", err)
 	}
-	fx.On("/CreateBookmark", `{"errors":[{"message":"nope"}],"data":{"tweet_bookmark_put":null}}`)
-	if err = Add(ctx, c, "1", ""); !errors.Is(err, twitg0.ErrTwitter) || !strings.Contains(err.Error(), "nope") {
-		t.Fatalf("want the body error, got %v", err)
-	}
-	fx.On("/CreateBookmark", `{"errors":[{}]}`)
-	if err = Add(ctx, c, "1", ""); err == nil || !strings.Contains(err.Error(), "failed to bookmark the tweet") {
-		t.Fatalf("want the fallback message, got %v", err)
+	// A failed request still is.
+	fx.OnStatus("/CreateBookmark", 403, `{"errors":[{"message":"nope","code":37}]}`)
+	if err := Add(ctx, c, "1", ""); !errors.Is(err, twitg0.ErrForbidden) {
+		t.Fatalf("want ErrForbidden, got %v", err)
 	}
 	// Errors next to usable data are not a failure.
 	fx.On("/CreateBookmark", `{"errors":[{"message":"partial"}],"data":{"tweet_bookmark_put":"Done"}}`)
@@ -83,7 +79,7 @@ func TestGetBookmarks(t *testing.T) {
 		`{"entryId":"tweet-4","content":{"itemContent":{"tweet_results":{"result":{"__typename":"TweetTombstone"}}}}}`,
 		fakex.BlcCursorEntry("cursor-top-0", "TOP"), fakex.BlcCursorEntry("cursor-bottom-0", "BOT")))
 
-	page, err := Get(ctx, c, 2, "", "")
+	page, err := Get(ctx, c, "", 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +101,14 @@ func TestGetBookmarks(t *testing.T) {
 	}
 	fakex.BlcWantVars(t, fx.Last("/Bookmarks?"), `{"count":2,"includePromotedContent":true,"cursor":"BOT"}`)
 
+	// No count asks for 20.
+	if page, err = Get(ctx, c, "", 0, ""); err != nil || blcTweetIDs(page.Items) != "1,2,3" {
+		t.Fatalf("default page = %v err=%v", page, err)
+	}
+	fakex.BlcWantVars(t, fx.Last("/Bookmarks?"), `{"count":20,"includePromotedContent":true}`)
+
 	fx.On("/Bookmarks?", `{"data":{}}`)
-	if page, err = Get(ctx, c, 2, "", ""); err != nil || page.Len() != 0 {
+	if page, err = Get(ctx, c, "", 2, ""); err != nil || page.Len() != 0 {
 		t.Fatalf("empty: %v %v", page, err)
 	}
 }
@@ -118,7 +120,7 @@ func TestGetBookmarksFolder(t *testing.T) {
 		fakex.BlcTweetEntry("tweet-1", "1"), fakex.BlcCursorEntry("cursor-top-0", "TOP"), fakex.BlcCursorEntry("cursor-bottom-0", "BOT")))
 
 	folder := newBookmarkFolder(c, map[string]any{"id": "f1", "name": "Go"})
-	page, err := folder.GetTweets(ctx, 20, "")
+	page, err := folder.GetTweets(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +211,14 @@ func TestBookmarkFolderMutations(t *testing.T) {
 	fx.On("/createBookmarkFolder", `{"data":{}}`)
 	if _, err = CreateFolder(ctx, c, "Go"); !errors.Is(err, twitg0.ErrTwitter) {
 		t.Fatalf("want ErrTwitter, got %v", err)
+	}
+	fx.On("/createBookmarkFolder", `{"errors":[{"message":"partial"}],"data":{"bookmark_collection_create":null}}`)
+	if _, err = CreateFolder(ctx, c, "Go"); !errors.Is(err, twitg0.ErrTwitter) || !strings.Contains(err.Error(), "no folder") {
+		t.Fatalf("want the missing folder error, got %v", err)
+	}
+	// A refused edit has no folder to build either.
+	fx.On("/EditBookmarkFolder", `{"errors":[{"message":"User is not authorized to use bookmark collections","code":37}]}`)
+	if _, err = EditFolder(ctx, c, "f1", "x"); !errors.As(err, &apiErr) || apiErr.Code != 37 {
+		t.Fatalf("want code 37, got %v", err)
 	}
 }

@@ -229,3 +229,56 @@ func TestFriendshipIDs(t *testing.T) {
 		t.Errorf("query = %v", q)
 	}
 }
+
+// A promoted entry carries promotedMetadata.advertiser_results.result next to
+// user_results.result; the user must win, and a count of 0 sends the default.
+func TestRelationsTimelineDecoy(t *testing.T) {
+	c, fx := fakex.NewClient(t)
+	ctx := context.Background()
+	fx.On("/Followers?", `{"data":{"user":{"result":{"timeline":{"timeline":{"instructions":[{"entries":[
+	 {"entryId":"user-5","content":{"itemContent":{
+	  "promotedMetadata":{"advertiser_results":{"result":{"rest_id":"ad","__typename":"User"}}},
+	  "user_results":{"result":{"__typename":"User","rest_id":"5"}}}}}]}]}}}}}}`)
+	page, err := GetFollowers(ctx, c, "42", 0, "")
+	if err != nil || page.Len() != 1 || page.Items[0].ID != "5" {
+		t.Fatalf("decoy: %+v, %v", page, err)
+	}
+	if v := fx.Last("/Followers?").Query["variables"]; !strings.Contains(v, `"count":20`) {
+		t.Errorf("variables = %s", v)
+	}
+}
+
+// A count of 0 sends the Python default for every call: 200 for the latest
+// lists, 5000 for the id lists.
+func TestRelationsDefaultCounts(t *testing.T) {
+	c, fx := fakex.NewClient(t)
+	ctx := context.Background()
+	fx.On("followers/list.json", `{"users":[],"next_cursor":0,"previous_cursor":0}`)
+	fx.On("followers/ids.json", `{"ids":[],"next_cursor":0,"previous_cursor":0}`)
+	fx.On("friends/ids.json", `{"ids":[],"next_cursor":0,"previous_cursor":0}`)
+	fx.On("/Following?", relationsTimelineJSON)
+	if _, err := GetLatestFollowers(ctx, c, "1", "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if q := fx.Last("followers/list.json").Query; q["count"] != "200" {
+		t.Errorf("latest followers query = %v", q)
+	}
+	if _, err := GetFollowerIDs(ctx, c, "1", "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if q := fx.Last("followers/ids.json").Query; q["count"] != "5000" {
+		t.Errorf("follower ids query = %v", q)
+	}
+	if _, err := GetFriendIDs(ctx, c, "1", "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if q := fx.Last("friends/ids.json").Query; q["count"] != "5000" {
+		t.Errorf("friend ids query = %v", q)
+	}
+	if _, err := GetLatestFriends(ctx, c, "42", "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.Last("/Following?").Query["variables"]; !strings.Contains(v, `"count":200`) {
+		t.Errorf("latest friends variables = %s", v)
+	}
+}

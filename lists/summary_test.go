@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/sadewadee/twitg0/internal/fakex"
-	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
 func TestGetUserLists(t *testing.T) {
@@ -23,7 +22,7 @@ func TestGetUserLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	if page.Len() != 1 || page.Items[0].ID != "10" || page.Items[0].Name != "Gophers" || page.NextCursor != "LB" ||
-		jsonx.Int(page.Items[0].Raw, "member_count") != 3 {
+		page.Items[0].MemberCount != 3 {
 		t.Fatalf("bad page: %+v", page)
 	}
 	if v := fx.Last("/CombinedLists?").Query["variables"]; !strings.Contains(v, `"userId":"42"`) || !strings.Contains(v, `"count":100`) {
