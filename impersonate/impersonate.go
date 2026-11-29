@@ -175,15 +175,26 @@ func (c *Client) Do(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	header := http.Header(fresp.Header)
+	contentLength := fresp.ContentLength
+	if fresp.Uncompressed {
+		// The library decompressed the body. Its HTTP/1.1 path drops the
+		// encoding headers when it does; its HTTP/2 path leaves them, and a
+		// caller that trusts Content-Encoding would decode the body twice.
+		header = header.Clone()
+		header.Del("Content-Encoding")
+		header.Del("Content-Length")
+		contentLength = -1
+	}
 	return &http.Response{
 		Status:           fresp.Status,
 		StatusCode:       fresp.StatusCode,
 		Proto:            fresp.Proto,
 		ProtoMajor:       fresp.ProtoMajor,
 		ProtoMinor:       fresp.ProtoMinor,
-		Header:           http.Header(fresp.Header),
+		Header:           header,
 		Body:             fresp.Body,
-		ContentLength:    fresp.ContentLength,
+		ContentLength:    contentLength,
 		TransferEncoding: fresp.TransferEncoding,
 		Uncompressed:     fresp.Uncompressed,
 		Trailer:          http.Header(fresp.Trailer),

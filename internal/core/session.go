@@ -279,8 +279,9 @@ var defaultHeaders = map[string]string{
 
 // decodeBody undoes the content encodings asked for in defaultHeaders.
 // Asking for them explicitly turns off net/http's transparent gzip, so it
-// is done here; a transport that already decoded the body has dropped the
-// Content-Encoding header and is left alone.
+// is done here. A transport that already decoded the body says so with
+// http.Response.Uncompressed (or by dropping Content-Encoding); that body is
+// left alone.
 func decodeBody(encoding string, data []byte) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "gzip", "x-gzip":
@@ -336,7 +337,7 @@ func (s *Session) Send(ctx context.Context, method, rawURL string, header http.H
 		}
 		data, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if err == nil {
+		if err == nil && !resp.Uncompressed {
 			data, err = decodeBody(resp.Header.Get("Content-Encoding"), data)
 		}
 		if err != nil {
