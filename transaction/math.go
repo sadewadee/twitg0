@@ -1,6 +1,7 @@
 package transaction
 
 import (
+	"encoding/base64"
 	"math"
 	"strconv"
 	"strings"
@@ -60,6 +61,27 @@ func interpolate(from, to []float64, f float64) []float64 {
 func rotationMatrix(deg float64) []float64 {
 	rad := deg * math.Pi / 180
 	return []float64{math.Cos(rad), -math.Sin(rad), math.Sin(rad), math.Cos(rad)}
+}
+
+// rotationMatrix6 is the rotation as a 2D affine matrix in CSS order,
+// [cos, sin, -sin, cos, 0, 0]. The id is built with rotationMatrix; this
+// is the other form the web app's helper module offers.
+func rotationMatrix6(deg float64) []float64 {
+	rad := deg * math.Pi / 180
+	cos, sin := math.Cos(rad), math.Sin(rad)
+	return []float64{cos, sin, -sin, cos, 0, 0}
+}
+
+// base64Encode is standard base64 with padding; the id strips the padding.
+func base64Encode(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
+
+// base64Decode decodes standard base64, or returns s's own bytes when it
+// is not base64.
+func base64Decode(s string) []byte {
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return b
+	}
+	return []byte(s)
 }
 
 // round2 matches Python's round(x, 2): correctly rounded from the exact

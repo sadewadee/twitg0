@@ -16,6 +16,8 @@ The reference sources are only parsed (ast), never executed. Checked:
              internal plumbing (INTERNAL), or as a deliberate exclusion
              with its reason (EXCLUDED; the goal is none)
   errors     every exception class maps to a Go sentinel error
+  functions  every module-level function maps to a Go function, exported
+             or internal (FUNCTIONS)
 
 Run it after tools/sync_upstream.py: a new upstream method shows up here as
 MISSING until it is ported or listed in MAP / EXCLUDED.
@@ -210,6 +212,10 @@ CLASSES = {
     'utils.py:SearchOptions': 'search.Options',
     'utils.py:Flow': 'login.Flow',
     'tweet.py:TweetTombstone': 'tweets.TweetTombstone',
+    '_captcha/base.py:UnlockHTML': 'captcha.UnlockHTML',
+    '_captcha/base.py:CaptchaSolver': 'captcha',
+    '_captcha/capsolver.py:Capsolver': 'captcha.Capsolver',
+    'x_client_transaction/transaction.py:ClientTransaction': 'transaction.ClientTransaction',
 }
 
 # Members whose Go name or home differs.
@@ -237,7 +243,19 @@ MAP = {
     'community.py:CommunityMember': {'profile_image_url_https': 'communities.CommunityMember.ProfileImageURL'},
     'trend.py:Location': {'placeType': 'trends.Location.PlaceTypeCode'},
     'spaces.py:SpaceChat': {'connect': 'spaces.Spaces.Chat', 'listen': 'spaces.Spaces.StreamLiveChat'},
-    'client/client.py:Client': {'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New', 'login': 'login.Login'},
+    'client/client.py:Client': {
+        'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New', 'login': 'login.Login',
+        'unlock': 'twitg0.Client.Unlock', 'captcha_solver': 'captcha.Use',
+    },
+    '_captcha/base.py:CaptchaSolver': {
+        'CAPTCHA_URL': 'captcha.URL', 'CAPTCHA_SITE_KEY': 'captcha.SiteKey',
+        'get_unlock_html': 'captcha.GetUnlockHTML', 'confirm_unlock': 'captcha.ConfirmUnlock',
+        'ui_metrix': 'captcha.UIMetrix', 'client': 'captcha.Use', 'max_attempts': 'captcha.Capsolver.MaxAttempts',
+    },
+    'x_client_transaction/transaction.py:ClientTransaction': {
+        'is_inited': 'transaction.ClientTransaction.Inited',
+        'generate_transaction_id': 'transaction.ClientTransaction.Generate',
+    },
     'guest/client.py:GuestClient': {'language': 'twitg0.WithLanguage', 'activate': 'twitg0.Client.Activate'},
     'group.py:Group': {'change_name': 'dm.Group.Rename'},
     'media.py:Video': {'video_info': 'media.Media.VideoInfo'},
@@ -278,6 +296,19 @@ INTERNAL = {
     'spaces.py:SpaceStream': {'from_response': 'spaces.newSpaceStream'},
     'spaces.py:ChatMessage': {'from_payload': 'spaces chat parsing'},
     'utils.py:Result': {'empty': 'core.EmptyResult'},
+    'x_client_transaction/transaction.py:ClientTransaction': {
+        'logged_out': 'transaction.ClientTransaction.loggedOut',
+        'home_page_response': 'transaction.homePage', 'key': 'transaction.ClientTransaction.keyBytes',
+        'key_bytes': 'transaction.ClientTransaction.keyBytes', 'animation_key': 'transaction.ClientTransaction.animKey',
+        'check_home_page_status': 'transaction.checkHomePageStatus', 'get_indices': 'transaction.ClientTransaction.getIndices',
+        'find_x_web_entry': 'transaction.findXWebEntry', 'get_x_web_indices': 'transaction.getXWebIndices',
+        'validate_response': 'transaction.FetchHomePage (html.Parse)', 'get_key': 'transaction.getKey',
+        'get_key_bytes': 'transaction.getKey (base64)', 'get_frames': 'transaction.frames2D',
+        'get_2d_array': 'transaction.frames2D', 'solve': 'transaction.solve', 'animate': 'transaction.animate',
+        'get_animation_key': 'transaction.animationKey',
+        'ADDITIONAL_RANDOM_NUMBER': 'transaction.additionalRandom', 'DEFAULT_KEYWORD': 'transaction.keyword',
+        'DEFAULT_ROW_INDEX': 'transaction.indices', 'DEFAULT_KEY_BYTES_INDICES': 'transaction.indices',
+    },
 }
 INTERNAL_CLASSES = {
     'spaces.py:_Http': 'spaces: requests go through core.Session',
@@ -286,18 +317,54 @@ INTERNAL_CLASSES = {
     'client/gql.py:GQLClient': 'core.Session.GQLGet / GQLPost',
     'client/v11.py:Endpoint': 'internal/api (REST endpoint constants)',
     'client/v11.py:V11Client': 'core.Session.Get / Post',
+    'ui_metrics/dom.py:MockElement': 'uimetrics.mockElement (the goja mock DOM)',
+    'ui_metrics/dom.py:MockDocument': 'uimetrics.mockDocument (the goja mock DOM)',
+    'x_client_transaction/cubic_curve.py:Cubic': 'transaction.cubic',
 }
 EXCLUDED = {
-    'client/client.py:Client': {
-        'unlock': 'the captcha-solver account unlock is not supported',
-        'captcha_solver': 'the captcha-solver account unlock is not supported',
-    },
     'spaces.py:SpaceChat': {'send': LIVECHAT, 'close': LIVECHAT},
     'spaces.py:Spaces': {'speak': WEBRTC, 'host': WEBRTC, 'listen': WEBRTC, 'aclose': 'nothing to close in Go'},
 }
 EXCLUDED_CLASSES = {
     'spaces.py:JanusClient': WEBRTC,
     'spaces.py:SpaceVoiceSession': WEBRTC,
+}
+
+# Module-level functions -> Go function. An exported target must exist; an
+# internal one (lower-case name) must be defined in that package's sources.
+FUNCTIONS = {
+    'errors.py:raise_exceptions_from_response': 'core.ErrorFromBody',
+    'tweet.py:tweet_from_data': 'tweets.tweetFromResult',
+    'guest/client.py:tweet_from_data': 'tweets.tweetFromResult',
+    'utils.py:find_dict': 'jsonx.FindAll',
+    'utils.py:httpx_transport_to_url': 'core.Session.Proxy',
+    'utils.py:get_query_id': 'core.Session.GQLPost',
+    'utils.py:timestamp_to_datetime': 'jsonx.ParseTime',
+    'utils.py:build_tweet_data': 'tweets.buildTweetData',
+    'utils.py:build_user_data': 'users.buildUserData',
+    'utils.py:flatten_params': 'core.Session.GQLGet',
+    'utils.py:b64_to_str': 'communities.newCommunityCreator',
+    'utils.py:find_entry_by_type': 'jsonx.FindEntryByType',
+    'utils.py:build_query': 'search.BuildQuery',
+    'utils.py:first_dict': 'jsonx.FindFirst',
+    'utils.py:last_cursor': 'jsonx.LastCursor',
+    'utils.py:cursor_at': 'jsonx.CursorAt',
+    'utils.py:subobject': 'jsonx.Map',
+    'utils.py:fatal_errors': 'jsonx.FatalErrors',
+    'utils.py:limited': 'jsonx.Limited',
+    '_captcha/base.py:parse_unlock_html': 'captcha.ParseUnlockHTML',
+    'ui_metrics/__init__.py:solve_ui_metrics': 'login.SolveUIMetrics',
+    'x_client_transaction/interpolate.py:interpolate': 'transaction.interpolate',
+    'x_client_transaction/interpolate.py:interpolate_num': 'transaction.interpolate',
+    'x_client_transaction/rotation.py:convert_rotation_to_matrix': 'transaction.rotationMatrix',
+    'x_client_transaction/rotation.py:convertRotationToMatrix': 'transaction.rotationMatrix6',
+    'x_client_transaction/utils.py:page_headers': 'transaction.PageHeaders',
+    'x_client_transaction/utils.py:fetch_home_page': 'transaction.FetchHomePage',
+    'x_client_transaction/utils.py:handle_x_migration': 'transaction.FetchHomePage',
+    'x_client_transaction/utils.py:float_to_hex': 'transaction.floatToHex',
+    'x_client_transaction/utils.py:is_odd': 'transaction.isOdd',
+    'x_client_transaction/utils.py:base64_encode': 'transaction.base64Encode',
+    'x_client_transaction/utils.py:base64_decode': 'transaction.base64Decode',
 }
 
 # Exception class -> Go sentinel (package.Name).
@@ -370,8 +437,6 @@ def upstream_classes(src):
     out = {}
     for path in glob.glob(os.path.join(src, '**', '*.py'), recursive=True):
         rel = os.path.relpath(path, src).replace(os.sep, '/')
-        if rel.startswith(('_captcha/', 'x_client_transaction/', 'ui_metrics/')):
-            continue
         tree = ast.parse(open(path).read())
         for node in tree.body:
             if not isinstance(node, ast.ClassDef):
@@ -459,6 +524,48 @@ def check_errors(src, idx, rows):
                          'ported' if go_has(idx, target) else 'MISSING', target))
 
 
+def go_defines(target):
+    """Whether pkg.name (or pkg.Type.Member) is defined in the package's
+    sources, exported or not; pkg is a directory under the repository or
+    under internal/."""
+    parts = target.split('.')
+    for d in (parts[0], os.path.join('internal', parts[0])):
+        files = [f for f in glob.glob(os.path.join(ROOT, d, '*.go')) if not f.endswith('_test.go')]
+        if not files:
+            continue
+        src = '\n'.join(open(f).read() for f in files)
+        name = parts[-1]
+        if len(parts) == 3 and re.search(rf'(?m)^func \(\w+ \*?{parts[1]}\) {name}\(', src):
+            return True
+        if re.search(rf'(?m)^func {name}[\[(]|^type {name}\b|^\t{name}\s', src):
+            return True
+    return False
+
+
+def upstream_functions(src):
+    out = []
+    for path in glob.glob(os.path.join(src, '**', '*.py'), recursive=True):
+        rel = os.path.relpath(path, src).replace(os.sep, '/')
+        for node in ast.parse(open(path).read()).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
+                out.append(f'{rel}:{node.name}')
+    return sorted(out)
+
+
+def check_functions(src, idx, rows):
+    for key in upstream_functions(src):
+        target = FUNCTIONS.get(key)
+        rel, name = key.split(':')
+        if target is None:
+            rows.append(('functions', rel, name, 'MISSING', 'function not mapped'))
+        elif not go_defines(target):
+            rows.append(('functions', rel, name, 'MISSING', target + ' (not found)'))
+        elif go_has(idx, target):
+            rows.append(('functions', rel, name, 'renamed', target))
+        else:
+            rows.append(('functions', rel, name, 'internal', target))
+
+
 def check_api(src, rows):
     gql = open(os.path.join(src, 'client', 'gql.py')).read()
     v11 = open(os.path.join(src, 'client', 'v11.py')).read()
@@ -529,8 +636,9 @@ def main():
     check_api(src, rows)
     check_errors(src, idx, rows)
     check_members(src, idx, rows)
+    check_functions(src, idx, rows)
 
-    sections = ['endpoints', 'features', 'errors', 'classes', 'members']
+    sections = ['endpoints', 'features', 'errors', 'classes', 'members', 'functions']
     for section in sections:
         part = [r for r in rows if r[0] == section]
         if not part:

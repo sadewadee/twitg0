@@ -227,3 +227,34 @@ func (s *Session) Logout(ctx context.Context) error {
 	_, _, err := s.Post(ctx, api.V11AccountLogout, nil)
 	return err
 }
+
+// ErrNoCaptchaSolver: Unlock was called on a client without a captcha
+// solver (see the captcha package).
+var ErrNoCaptchaSolver = errors.New("twitg0: no captcha solver is set; see captcha.Use")
+
+// SetUnlocker installs the account unlock the captcha package provides;
+// with one set, a call answered "account locked" (code 326) unlocks the
+// account and is made again.
+func (s *Session) SetUnlocker(f func(ctx context.Context) error) {
+	s.mu.Lock()
+	s.unlock = f
+	s.mu.Unlock()
+}
+
+func (s *Session) unlocker() func(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unlock
+}
+
+// Unlock unlocks a locked account through the installed captcha solver.
+func (s *Session) Unlock(ctx context.Context) error {
+	f := s.unlocker()
+	if f == nil {
+		return ErrNoCaptchaSolver
+	}
+	return f(ctx)
+}
+
+// UserAgent is the User-Agent the session sends.
+func (s *Session) UserAgent() string { return s.userAgent }

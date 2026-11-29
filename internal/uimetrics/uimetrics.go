@@ -1,13 +1,18 @@
-package login
+// Package uimetrics solves the ui_metrics instrumentation script X serves
+// to its login and account-unlock pages.
+package uimetrics
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/sadewadee/twitg0/internal/core"
 )
 
 var (
@@ -15,40 +20,39 @@ var (
 	uiEqualPattern    = regexp.MustCompile(`(![a-zA-Z]{5}\|\|[a-zA-Z]{5})==([a-zA-Z]{5})`)
 )
 
-// uiMetricsTimeout bounds the instrumentation script: it is X's code, run
-// in a sandbox with no I/O, and must not spin forever. A variable so tests
-// need not wait it out.
-var uiMetricsTimeout = 5 * time.Second
+// Timeout bounds the instrumentation script: it is X's code, run in a
+// sandbox with no I/O, and must not spin forever.
+var Timeout = 5 * time.Second
 
-// SolveUIMetrics runs the body of the ui_metrics script X serves for the
+// Solve runs the body of the ui_metrics script X serves for the
 // LoginJsInstrumentationSubtask and returns its result as JSON, the answer
 // that subtask expects. The script only measures a document, so it runs
 // against a minimal mock DOM with nothing reachable outside it.
-func SolveUIMetrics(script string) (string, error) {
+func Solve(script string) (string, error) {
 	m := uiFunctionPattern.FindStringSubmatch(script)
 	if m == nil {
-		return "", errors.New("login: no function found in the ui_metrics script")
+		return "", errors.New("uimetrics: no function found in the ui_metrics script")
 	}
 	// Kept from the reference, where the interpreter compared objects
 	// loosely; strict equality is what the script means either way.
 	body := uiEqualPattern.ReplaceAllString(m[1], "$1===$2")
 
 	vm := goja.New()
-	timer := time.AfterFunc(uiMetricsTimeout, func() { vm.Interrupt("ui_metrics script took too long") })
+	timer := time.AfterFunc(Timeout, func() { vm.Interrupt("ui_metrics script took too long") })
 	defer timer.Stop()
 	if err := vm.Set("document", newMockDocument(vm)); err != nil {
 		return "", err
 	}
 	if _, err := vm.RunString("function main()" + body); err != nil {
-		return "", fmt.Errorf("login: ui_metrics script: %w", err)
+		return "", fmt.Errorf("uimetrics: ui_metrics script: %w", err)
 	}
 	main, ok := goja.AssertFunction(vm.Get("main"))
 	if !ok {
-		return "", errors.New("login: ui_metrics script defines no main")
+		return "", errors.New("uimetrics: ui_metrics script defines no main")
 	}
 	v, err := main(goja.Undefined())
 	if err != nil {
-		return "", fmt.Errorf("login: ui_metrics script: %w", err)
+		return "", fmt.Errorf("uimetrics: ui_metrics script: %w", err)
 	}
 	b, err := json.Marshal(v.Export())
 	if err != nil {
@@ -159,4 +163,27 @@ func (d *mockDocument) remove(e *mockElement) {
 			return
 		}
 	}
+}
+
+// Fetch downloads the instrumentation script; the web client still loads
+// it from twitter.com.
+func Fetch(ctx context.Context, s *core.Session) (string, error) {
+	resp, err := s.Send(ctx, http.MethodGet, "https://twitter.com/i/js_inst?c_name=ui_metrics", http.Header{}, nil, true)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 400 {
+		return "", &core.APIError{Kind: core.StatusKind(resp.StatusCode), StatusCode: resp.StatusCode,
+			Message: "ui_metrics script: " + core.Truncate(string(resp.Body), 200)}
+	}
+	return string(resp.Body), nil
+}
+
+// FetchAndSolve is Fetch then Solve.
+func FetchAndSolve(ctx context.Context, s *core.Session) (string, error) {
+	script, err := Fetch(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	return Solve(script)
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sadewadee/twitg0"
 	"github.com/sadewadee/twitg0/internal/fakex"
+	"github.com/sadewadee/twitg0/internal/uimetrics"
 )
 
 // A ui_metrics-shaped script: one named function that builds a few
@@ -36,8 +37,8 @@ func TestSolveUIMetrics(t *testing.T) {
 	if _, err := SolveUIMetrics("no function here"); err == nil {
 		t.Error("a script without a function must be refused")
 	}
-	defer func(d time.Duration) { uiMetricsTimeout = d }(uiMetricsTimeout)
-	uiMetricsTimeout = 50 * time.Millisecond
+	defer func(d time.Duration) { uimetrics.Timeout = d }(uimetrics.Timeout)
+	uimetrics.Timeout = 50 * time.Millisecond
 	if _, err := SolveUIMetrics(`function aaaaa() { while (true) {} }`); err == nil {
 		t.Error("a script that never ends must be stopped")
 	}

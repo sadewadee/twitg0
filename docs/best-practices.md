@@ -40,6 +40,7 @@ twitg0.WithRetry(twitg0.Retry{
 
 - `twitg0.IsThrottled(err)` — a rate limit, a daily cap (`ErrActionLimit`) or an action judged automated (`ErrAutomated`). Stop using that account for a while. Repeating the call at once makes an "automated" verdict worse.
 - `twitg0.IsSessionProblem(err)` — cookies expired or rejected, account locked or suspended. Open x.com in a browser with that account, deal with what it shows, and export fresh cookies.
+- A locked account (`ErrAccountLocked`) can also be unlocked from code: `captcha.Use(client, &captcha.Capsolver{APIKey: key})` solves the captcha on `x.com/account/access` through a paid solving service whenever a call answers "locked", then makes the call again. A lock usually follows activity X disliked; unlocking does not make that activity safe to resume at the same pace.
 
 See [Errors](errors.md) for the full list.
 

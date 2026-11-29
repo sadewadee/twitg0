@@ -14,6 +14,7 @@ import "github.com/sadewadee/twitg0/internal/core"
 // A 404 that comes and goes for the same call is almost always a stale
 // x-client-transaction-id key; call Client.RefreshTransaction.
 var (
+	ErrNoCaptchaSolver   = core.ErrNoCaptchaSolver
 	ErrBadRequest        = core.ErrBadRequest
 	ErrUnauthorized      = core.ErrUnauthorized
 	ErrForbidden         = core.ErrForbidden

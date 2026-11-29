@@ -69,7 +69,8 @@ type Session struct {
 	userID     string      // memoised id of the authenticated account
 	ext        map[any]any // per-account state of other packages, see Ext
 
-	retry              Retry // see WithRetry
+	unlock             func(ctx context.Context) error // see SetUnlocker
+	retry              Retry                           // see WithRetry
 	delayMin, delayMax time.Duration
 }
 
@@ -400,6 +401,9 @@ type Call struct {
 	ContentType string
 	// NoRaise returns the response instead of an error for status >= 400.
 	NoRaise bool
+	// NoUnlock keeps a locked-account answer from starting the captcha
+	// unlock; set by the unlock flow's own requests.
+	NoUnlock bool
 	// noUserState skips the suspended-or-rate-limited probe on 429; set by
 	// the probe itself so it cannot recurse.
 	noUserState bool

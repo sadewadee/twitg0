@@ -214,9 +214,10 @@ err = u.Follow(ctx) // objects keep the client they were fetched with
 | `trends`, `geo`, `notifications` | `trends.Get`, `trends.GetPlaceTrends`, `geo.Search`, `notifications.Get` |
 | `streaming` | `Open` — live tweet engagement and DM events |
 | `spaces` | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
+| `captcha` | unlock a locked account by solving its captcha (`Capsolver` built in); `captcha.Use` makes it automatic |
 | `impersonate` | a Chrome-like transport for Cloudflare 403s |
 
-Not supported yet: the captcha-solver account unlock, and the WebRTC side of Spaces (speaking and listening in a room, sending live chat over WebSocket).
+Not supported yet: the WebRTC side of Spaces (speaking and listening in a room, sending live chat over WebSocket).
 
 ## Protect your account
 
