@@ -1065,7 +1065,7 @@ func (s *Spaces) openLiveChat(ctx context.Context, spaceID string, opts *LiveCha
 	if ch := c.cookieHeader(); ch != "" {
 		req.Header.Set("Cookie", ch)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doer().Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -160,12 +160,13 @@ func (sc *streamConn) next() (StreamEvent, error) {
 // would cut the stream; the stream gets a copy without it (sharing the
 // transport and its connections). Any other Doer is used as is.
 func (s *session) streamDoer() Doer {
-	if hc, ok := s.http.(*http.Client); ok && hc.Timeout != 0 {
+	d := s.doer()
+	if hc, ok := d.(*http.Client); ok && hc.Timeout != 0 {
 		clone := *hc
 		clone.Timeout = 0
 		return &clone
 	}
-	return s.http
+	return d
 }
 
 // streamOpen connects to the event stream and reads the config event every
