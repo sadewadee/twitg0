@@ -106,18 +106,23 @@ type Community struct {
 	Description string
 	MemberCount int
 	IsNSFW      bool
-	// MembersFacepile holds the profile image URLs of a few members.
+	// MembersFacepile holds the profile image URLs of a few members, one
+	// entry per member X lists: "" stands for a member without a picture,
+	// so positions line up with the payload.
 	MembersFacepile []string
 	Banner          map[string]any // media info of the banner
 	IsMember        bool           // the viewer is a member
 	Role            string         // the viewer's role in the community
-	Creator         *CommunityCreator
-	Admin           *User
-	JoinPolicy      string
-	InvitesPolicy   string
-	CreatedAt       int64 // creation time as X sent it, epoch milliseconds
-	IsPinned        bool
-	Rules           []CommunityRule
+	// Creator is nil when X does not name one. X ships either the full
+	// account or a three-field summary; ID, ScreenName and Verified are set
+	// in both cases and Creator.User only in the first.
+	Creator       *CommunityCreator
+	Admin         *User
+	JoinPolicy    string
+	InvitesPolicy string
+	CreatedAt     int64 // creation time as X sent it, epoch milliseconds
+	IsPinned      bool
+	Rules         []CommunityRule
 
 	// Raw is the payload the community was built from.
 	Raw map[string]any `json:"-"`
@@ -126,10 +131,10 @@ type Community struct {
 }
 
 // newCommunity builds a Community, or returns nil when X did not resolve it:
-// an unknown id is answered with an empty result.
+// an unknown id is answered with an empty result. The id is read from
+// rest_id only; see communityAdoptIDStr for the payloads that lack it.
 func newCommunity(c *Client, data map[string]any) *Community {
-	// Mutations and tweets embed the community with id_str only.
-	id := firstNonEmpty(getStr(data, "rest_id"), getStr(data, "id_str"))
+	id := getStr(data, "rest_id")
 	if id == "" {
 		return nil
 	}
@@ -151,12 +156,9 @@ func newCommunity(c *Client, data map[string]any) *Community {
 	}
 	faces := getSlice(data, "members_facepile_results")
 	for i := range faces {
-		url := firstNonEmpty(
+		cm.MembersFacepile = append(cm.MembersFacepile, firstNonEmpty(
 			getStr(faces, i, "result", "avatar", "image_url"),
-			getStr(faces, i, "result", "legacy", "profile_image_url_https"))
-		if url != "" {
-			cm.MembersFacepile = append(cm.MembersFacepile, url)
-		}
+			getStr(faces, i, "result", "legacy", "profile_image_url_https")))
 	}
 	if creator := getMap(data, "creator_results", "result"); creator != nil {
 		cm.Creator = newCommunityCreator(c, creator)
@@ -193,7 +195,7 @@ func newCommunityCreator(c *Client, data map[string]any) *CommunityCreator {
 
 func (cm *Community) String() string { return `<Community id="` + cm.ID + `">` }
 
-// GetTweets retrieves tweets of the community.
+// GetTweets retrieves tweets of the community; a count of 0 asks for 40.
 func (cm *Community) GetTweets(ctx context.Context, tweetType CommunityTweetType, count int, cursor string) (*Result[*Tweet], error) {
 	return cm.client.GetCommunityTweets(ctx, cm.ID, tweetType, count, cursor)
 }
@@ -214,17 +216,19 @@ func (cm *Community) RequestToJoin(ctx context.Context, answer string) (*Communi
 	return cm.client.RequestToJoinCommunity(ctx, cm.ID, answer)
 }
 
-// GetMembers retrieves the members of the community.
+// GetMembers retrieves the members of the community; a count of 0 asks for
+// 20.
 func (cm *Community) GetMembers(ctx context.Context, count int, cursor string) (*Result[*CommunityMember], error) {
 	return cm.client.GetCommunityMembers(ctx, cm.ID, count, cursor)
 }
 
-// GetModerators retrieves the moderators of the community.
+// GetModerators retrieves the moderators of the community; a count of 0 asks
+// for 20.
 func (cm *Community) GetModerators(ctx context.Context, count int, cursor string) (*Result[*CommunityMember], error) {
 	return cm.client.GetCommunityModerators(ctx, cm.ID, count, cursor)
 }
 
-// SearchTweet searches tweets in the community.
+// SearchTweet searches tweets in the community; a count of 0 asks for 20.
 func (cm *Community) SearchTweet(ctx context.Context, query string, count int, cursor string) (*Result[*Tweet], error) {
 	return cm.client.SearchCommunityTweet(ctx, cm.ID, query, count, cursor)
 }
@@ -239,26 +243,44 @@ func (cm *Community) Update(ctx context.Context) error {
 	return nil
 }
 
-// Community is the community the tweet was posted in, when X shipped it
-// with the tweet (the community timelines do); nil otherwise.
+// Community is the community the tweet was posted in. GetCommunitiesTimeline
+// is the call that fills it in; on tweets from any other call it is nil.
 func (t *Tweet) Community() *Community {
+	if t == nil {
+		return nil
+	}
+	// The embedded community has no rest_id of its own:
+	// GetCommunitiesTimeline writes it (communityAdoptIDStr), which is what
+	// tells its tweets apart here.
 	return newCommunity(t.client, getMap(t.Raw, "community_results", "result"))
 }
 
-// communityFrom builds the community found at data, or explains why the
-// response has none.
-func (c *Client) communityFrom(resp any, data map[string]any) (*Community, error) {
+// communityAdoptIDStr copies id_str to rest_id, in place, and returns data.
+// Mutations and tweets embed the community with id_str only, while
+// newCommunity reads rest_id like the community documents have it.
+func communityAdoptIDStr(data map[string]any) map[string]any {
+	if id, ok := data["id_str"]; ok {
+		data["rest_id"] = id
+	}
+	return data
+}
+
+// communityOrNotFound builds the community at data, or reports ErrNotFound
+// for a community X did not resolve.
+func (c *Client) communityOrNotFound(data map[string]any) (*Community, error) {
 	if cm := newCommunity(c, data); cm != nil {
 		return cm, nil
 	}
-	return nil, blcMissing(resp, ErrNotFound, "the community does not exist")
+	return nil, newErr(ErrNotFound, "the community does not exist")
 }
 
 // communitySliceCursor is the cursor to the next page of a community slice
 // (search results, members, moderators); "" on the last page.
 func communitySliceCursor(resp any) string {
-	if info := findFirstMap(resp, "slice_info"); info != nil {
-		return getStr(info, "next_cursor")
+	// slice_info is where the slice keeps it; the generic search is only
+	// for a response laid out differently.
+	if cursor := getStr(findFirstMap(resp, "slice_info"), "next_cursor"); cursor != "" {
+		return cursor
 	}
 	cursor, _ := findFirst(resp, "next_cursor").(string)
 	return cursor
@@ -303,7 +325,8 @@ func (c *Client) SearchCommunity(ctx context.Context, query, cursor string) (*Re
 	}), nil
 }
 
-// GetCommunity fetches a community by id.
+// GetCommunity fetches a community by id. It returns ErrNotFound for an
+// unknown id.
 func (c *Client) GetCommunity(ctx context.Context, communityID string) (*Community, error) {
 	resp, _, err := c.gqlGet(ctx, gqlCommunityQuery, vars{"communityId": communityID}, vars{
 		"c9s_list_members_action_api_enabled": false,
@@ -312,11 +335,20 @@ func (c *Client) GetCommunity(ctx context.Context, communityID string) (*Communi
 	if err != nil {
 		return nil, err
 	}
-	return c.communityFrom(resp, findFirstMap(resp, "result"))
+	// The community is read by path first: it embeds its creator, its admin
+	// and a few members, each under a `result` of its own, and a search
+	// that visits keys in sorted order must not be left to pick among them.
+	data := getMap(resp, "data", "communityResults", "result")
+	if data == nil {
+		data = findFirstMap(resp, "result")
+	}
+	return c.communityOrNotFound(data)
 }
 
-// GetCommunityTweets retrieves the tweets of one tab of a community.
+// GetCommunityTweets retrieves the tweets of one tab of a community; a count
+// of 0 asks for 40.
 func (c *Client) GetCommunityTweets(ctx context.Context, communityID string, tweetType CommunityTweetType, count int, cursor string) (*Result[*Tweet], error) {
+	count = blcCount(count, 40)
 	v := vars{"communityId": communityID, "count": count, "withCommunity": true}
 	endpoint := gqlCommunityTweetsTimeline
 	switch tweetType {
@@ -354,8 +386,10 @@ func (c *Client) GetCommunityTweets(ctx context.Context, communityID string, twe
 }
 
 // GetCommunitiesTimeline retrieves the tweets of the communities the
-// authenticated account has joined. Every tweet has its Community.
+// authenticated account has joined; a count of 0 asks for 20. Every tweet
+// has its Community.
 func (c *Client) GetCommunitiesTimeline(ctx context.Context, count int, cursor string) (*Result[*Tweet], error) {
+	count = blcCount(count, 20)
 	v := vars{"count": count, "withCommunity": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -368,9 +402,14 @@ func (c *Client) GetCommunitiesTimeline(ctx context.Context, count int, cursor s
 	var tweets []*Tweet
 	for _, t := range communityEntryTweets(c, entries, "tweet") {
 		// A promoted entry belongs to no community.
-		if t.Community() != nil {
-			tweets = append(tweets, t)
+		data := getMap(t.Raw, "community_results", "result")
+		if data == nil {
+			continue
 		}
+		if _, err := c.communityOrNotFound(communityAdoptIDStr(data)); err != nil {
+			return nil, err
+		}
+		tweets = append(tweets, t)
 	}
 	return newResult(tweets, count, lastCursor(entries), cursorAt(entries, -2), func(ctx context.Context, cur string) (*Result[*Tweet], error) {
 		return c.GetCommunitiesTimeline(ctx, count, cur)
@@ -392,22 +431,33 @@ func (c *Client) communityMembership(ctx context.Context, endpoint, key, communi
 	if err != nil {
 		return nil, err
 	}
-	return c.communityFrom(resp, getMap(resp, "data", key))
+	data := getMap(resp, "data", key)
+	if data == nil {
+		return nil, blcMissing(resp, ErrNotFound, "the community does not exist")
+	}
+	return c.communityOrNotFound(communityAdoptIDStr(data))
 }
 
 // RequestToJoinCommunity asks to join a community that reviews its members.
-// answer replies to the community's join question and may be empty.
+// answer replies to the community's join question and may be empty. It
+// returns ErrNotFound when X answers without the community.
 func (c *Client) RequestToJoinCommunity(ctx context.Context, communityID, answer string) (*Community, error) {
 	resp, _, err := c.gqlPost(ctx, gqlRequestToJoinCommunity,
 		vars{"communityId": communityID, "answer": answer}, joinCommunityFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.communityFrom(resp, findFirstMap(resp, "result"))
+	data := findFirstMap(resp, "result")
+	if data == nil {
+		return nil, newErr(ErrNotFound, "the community does not exist")
+	}
+	return c.communityOrNotFound(communityAdoptIDStr(data))
 }
 
-// communityUsers retrieves one page of a community's member slice.
+// communityUsers retrieves one page of a community's member slice; a count
+// of 0 asks for 20.
 func (c *Client) communityUsers(ctx context.Context, endpoint, communityID string, count int, cursor string) (*Result[*CommunityMember], error) {
+	count = blcCount(count, 20)
 	v := vars{"communityId": communityID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -431,18 +481,22 @@ func (c *Client) communityUsers(ctx context.Context, endpoint, communityID strin
 	}), nil
 }
 
-// GetCommunityMembers retrieves the members of a community.
+// GetCommunityMembers retrieves the members of a community; a count of 0
+// asks for 20.
 func (c *Client) GetCommunityMembers(ctx context.Context, communityID string, count int, cursor string) (*Result[*CommunityMember], error) {
 	return c.communityUsers(ctx, gqlMembersSliceTimelineQuery, communityID, count, cursor)
 }
 
-// GetCommunityModerators retrieves the moderators of a community.
+// GetCommunityModerators retrieves the moderators of a community; a count of
+// 0 asks for 20.
 func (c *Client) GetCommunityModerators(ctx context.Context, communityID string, count int, cursor string) (*Result[*CommunityMember], error) {
 	return c.communityUsers(ctx, gqlModeratorsSliceTimelineQuery, communityID, count, cursor)
 }
 
-// SearchCommunityTweet searches tweets in a community.
+// SearchCommunityTweet searches tweets in a community; a count of 0 asks for
+// 20.
 func (c *Client) SearchCommunityTweet(ctx context.Context, communityID, query string, count int, cursor string) (*Result[*Tweet], error) {
+	count = blcCount(count, 20)
 	v := vars{
 		"count":                    count,
 		"query":                    query,

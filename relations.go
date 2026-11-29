@@ -69,8 +69,9 @@ func (c *Client) UnmuteUser(ctx context.Context, userID string) (*User, error) {
 
 // relationsTimeline reads one page of a GraphQL user timeline: followers,
 // following, subscriptions, or - with an empty userID - the logged in
-// account's muted / blocked accounts.
+// account's muted / blocked accounts. A count of 0 asks for 20.
 func (c *Client) relationsTimeline(ctx context.Context, endpoint, userID string, count int, cursor string) (*Result[*User], error) {
+	count = blcCount(count, 20)
 	v := vars{"count": count, "includePromotedContent": false}
 	if userID != "" {
 		v["userId"] = userID
@@ -100,10 +101,7 @@ func (c *Client) relationsTimeline(ctx context.Context, endpoint, userID string,
 		id := getStr(item, "entryId")
 		switch {
 		case strings.HasPrefix(id, "user"):
-			data := getMap(item, "content", "itemContent", "user_results", "result")
-			if data == nil {
-				data = findFirstMap(item, "result")
-			}
+			data := blcUserResult(item)
 			// An entry without a result is an account hidden by the viewer's
 			// "Quality Filter" setting; turning it off on X is the only way
 			// to get those accounts listed.
@@ -122,44 +120,51 @@ func (c *Client) relationsTimeline(ctx context.Context, endpoint, userID string,
 	}), nil
 }
 
-// GetMutedUsers lists the accounts the logged in user has muted.
+// GetMutedUsers lists the accounts the logged in user has muted; a count of
+// 0 asks for 20.
 func (c *Client) GetMutedUsers(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlMutedAccounts, "", count, cursor)
 }
 
-// GetBlockedUsers lists the accounts the logged in user has blocked.
+// GetBlockedUsers lists the accounts the logged in user has blocked; a count
+// of 0 asks for 20.
 func (c *Client) GetBlockedUsers(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlBlockedAccounts, "", count, cursor)
 }
 
-// GetUserFollowers lists the followers of a user.
+// GetUserFollowers lists the followers of a user; a count of 0 asks for 20.
+// It returns ErrUserUnavailable for a protected, suspended or deactivated
+// account, like the other user timelines below.
 func (c *Client) GetUserFollowers(ctx context.Context, userID string, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlFollowers, userID, count, cursor)
 }
 
-// GetUserVerifiedFollowers lists the verified followers of a user.
+// GetUserVerifiedFollowers lists the verified followers of a user; a count
+// of 0 asks for 20.
 func (c *Client) GetUserVerifiedFollowers(ctx context.Context, userID string, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlBlueVerifiedFollowers, userID, count, cursor)
 }
 
 // GetUserFollowersYouKnow lists the followers of a user that the logged in
-// account follows too.
+// account follows too; a count of 0 asks for 20.
 func (c *Client) GetUserFollowersYouKnow(ctx context.Context, userID string, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlFollowersYouKnow, userID, count, cursor)
 }
 
-// GetUserFollowing lists the accounts a user follows.
+// GetUserFollowing lists the accounts a user follows; a count of 0 asks for
+// 20.
 func (c *Client) GetUserFollowing(ctx context.Context, userID string, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlFollowing, userID, count, cursor)
 }
 
-// GetUserSubscriptions lists the creators a user is subscribed to.
+// GetUserSubscriptions lists the creators a user is subscribed to; a count
+// of 0 asks for 20.
 func (c *Client) GetUserSubscriptions(ctx context.Context, userID string, count int, cursor string) (*Result[*User], error) {
 	return c.relationsTimeline(ctx, gqlUserCreatorSubscriptions, userID, count, cursor)
 }
 
 // GetLatestFriends lists the accounts a user follows, newest first. Give
-// either userID or screenName; count goes up to 200.
+// either userID or screenName; a count of 0 asks for 200, the maximum.
 func (c *Client) GetLatestFriends(ctx context.Context, userID, screenName string, count int, cursor string) (*Result[*User], error) {
 	// X retired the v1.1 friends/list endpoint (it 404s), so this goes
 	// through the GraphQL Following timeline, resolving the screen name to
@@ -174,7 +179,7 @@ func (c *Client) GetLatestFriends(ctx context.Context, userID, screenName string
 		}
 		userID = u.ID
 	}
-	return c.relationsTimeline(ctx, gqlFollowing, userID, count, cursor)
+	return c.relationsTimeline(ctx, gqlFollowing, userID, blcCount(count, 200), cursor)
 }
 
 // relationsV11Query builds the query of the cursored v1.1 friendship
@@ -193,7 +198,9 @@ func relationsV11Query(userID, screenName string, count int, cursor string) url.
 }
 
 // relationsV11Cursor reads a v1.1 cursor, which is the number 0 when there
-// is no page in that direction.
+// is no page in that direction. 0 reads as "": it is the one cursor value
+// that must not be followed, which is what an empty cursor means everywhere
+// else in the package.
 func relationsV11Cursor(resp any, key string) string {
 	if cur := getStr(resp, key); cur != "0" {
 		return cur
@@ -202,9 +209,10 @@ func relationsV11Cursor(resp any, key string) string {
 }
 
 // GetLatestFollowers lists the followers of a user, newest first. Give
-// either userID or screenName (neither reads the logged in account); count
-// goes up to 200.
+// either userID or screenName (neither reads the logged in account); a
+// count of 0 asks for 200, the maximum.
 func (c *Client) GetLatestFollowers(ctx context.Context, userID, screenName string, count int, cursor string) (*Result[*User], error) {
+	count = blcCount(count, 200)
 	resp, _, err := c.get(ctx, v11FollowersList, &call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -221,7 +229,10 @@ func (c *Client) GetLatestFollowers(ctx context.Context, userID, screenName stri
 		}), nil
 }
 
+// relationsIDs reads one page of a v1.1 id list. The ids are strings like
+// every other id of the package, although X sends them as numbers.
 func (c *Client) relationsIDs(ctx context.Context, endpoint, userID, screenName string, count int, cursor string) (*Result[string], error) {
+	count = blcCount(count, 5000)
 	resp, _, err := c.get(ctx, endpoint, &call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -233,32 +244,22 @@ func (c *Client) relationsIDs(ctx context.Context, endpoint, userID, screenName 
 }
 
 // GetFollowersIDs lists the ids of the followers of a user. Give either
-// userID or screenName; count goes up to 5000.
+// userID or screenName; a count of 0 asks for 5000, the maximum.
 func (c *Client) GetFollowersIDs(ctx context.Context, userID, screenName string, count int, cursor string) (*Result[string], error) {
 	return c.relationsIDs(ctx, v11FollowersIds, userID, screenName, count, cursor)
 }
 
 // GetFriendsIDs lists the ids of the accounts a user follows. Give either
-// userID or screenName; count goes up to 5000.
+// userID or screenName; a count of 0 asks for 5000, the maximum.
 func (c *Client) GetFriendsIDs(ctx context.Context, userID, screenName string, count int, cursor string) (*Result[string], error) {
 	return c.relationsIDs(ctx, v11FriendsIds, userID, screenName, count, cursor)
 }
 
-// ListSummary is a list as it appears among a user's lists: just enough to
-// name it. Raw holds the full list payload.
-type ListSummary struct {
-	ID   string
-	Name string
-
-	// Raw is the payload the summary was built from.
-	Raw map[string]any `json:"-"`
-}
-
-func (l *ListSummary) String() string { return `<ListSummary id="` + l.ID + `">` }
-
 // GetUserLists lists the lists a user owns or subscribes to. Unlike the
-// logged in account's own lists, this reads anybody's public ones.
-func (c *Client) GetUserLists(ctx context.Context, userID string, count int, cursor string) (*Result[*ListSummary], error) {
+// logged in account's own lists, this reads anybody's public ones. A count
+// of 0 asks for 100.
+func (c *Client) GetUserLists(ctx context.Context, userID string, count int, cursor string) (*Result[*List], error) {
+	count = blcCount(count, 100)
 	v := vars{"userId": userID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -267,27 +268,22 @@ func (c *Client) GetUserLists(ctx context.Context, userID string, count int, cur
 	if err != nil {
 		return nil, err
 	}
-	var lists []*ListSummary
+	var lists []*List
 	var next string
 	for _, entry := range findFirstSlice(resp, "entries") {
 		if strings.HasPrefix(getStr(entry, "entryId"), "cursor-bottom") {
 			next = getStr(entry, "content", "value")
 			continue
 		}
-		data := getMap(entry, "content", "itemContent", "list")
-		if data == nil {
-			data = findFirstMap(entry, "list")
-		}
 		// A list X did not resolve comes back as a shell with at most its
-		// id; that costs the entry, not the rest of the page. `name` is the
-		// marker: every list X actually resolves has one.
-		if getStr(data, "id_str") == "" || !has(data, "name") {
-			continue
+		// id; newList drops it, which costs the entry and not the rest of
+		// the page.
+		if l := newList(c, listInEntry(entry)); l != nil {
+			lists = append(lists, l)
 		}
-		lists = append(lists, &ListSummary{ID: getStr(data, "id_str"), Name: getStr(data, "name"), Raw: data})
 	}
 	// X treats count as a hint here too; newResult keeps the surplus.
-	return newResult(lists, count, next, "", func(ctx context.Context, cur string) (*Result[*ListSummary], error) {
+	return newResult(lists, count, next, "", func(ctx context.Context, cur string) (*Result[*List], error) {
 		return c.GetUserLists(ctx, userID, count, cur)
 	}), nil
 }

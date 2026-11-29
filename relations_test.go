@@ -254,3 +254,22 @@ func TestGetUserLists(t *testing.T) {
 		t.Errorf("next variables = %s", v)
 	}
 }
+
+// A promoted entry carries promotedMetadata.advertiser_results.result next to
+// user_results.result; the user must win whatever order the keys come in, and
+// a count of 0 sends the default.
+func TestRelationsTimelineDecoy(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	fx.on("/Followers?", `{"data":{"user":{"result":{"timeline":{"timeline":{"instructions":[{"entries":[
+	 {"entryId":"user-5","content":{"itemContent":{
+	  "promotedMetadata":{"advertiser_results":{"result":{"rest_id":"ad","__typename":"User"}}},
+	  "user_results":{"result":{"__typename":"User","rest_id":"5"}}}}}]}]}}}}}}`)
+	page, err := c.GetUserFollowers(ctx, "42", 0, "")
+	if err != nil || page.Len() != 1 || page.Items[0].ID != "5" {
+		t.Fatalf("decoy: %+v, %v", page, err)
+	}
+	if v := fx.last("/Followers?").Query["variables"]; !strings.Contains(v, `"count":20`) {
+		t.Errorf("variables = %s", v)
+	}
+}

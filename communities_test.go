@@ -37,7 +37,8 @@ func TestGetCommunity(t *testing.T) {
 		cm.CreatedAt != 1639601330717 || !cm.IsPinned || cm.Banner["original_img_url"] != "banner.png" {
 		t.Fatalf("bad community: %+v", cm)
 	}
-	if strings.Join(cm.MembersFacepile, ",") != "a.png,b.png" {
+	// A member without a picture keeps its place as "" (Python: None).
+	if strings.Join(cm.MembersFacepile, ",") != "a.png,b.png," {
 		t.Errorf("facepile = %v", cm.MembersFacepile)
 	}
 	if cm.Creator == nil || cm.Creator.ID != "123" || cm.Creator.ScreenName != "creator" || !cm.Creator.Verified || cm.Creator.User != nil {
@@ -331,4 +332,15 @@ func TestSearchCommunityTweet(t *testing.T) {
 	blcWantVars(t, fx.last("/CommunityTweetSearchModuleQuery?"), `{"count":20,"query":"generics","communityId":"77",
 	 "includePromotedContent":false,"withBirdwatchNotes":true,"withVoice":false,"isListMemberTargetUserId":"0",
 	 "withCommunity":false,"withSafetyModeUserFields":true,"cursor":"BOT"}`)
+}
+
+// The community is read by path: a decoy `result` sorted before
+// communityResults must not be taken for it.
+func TestGetCommunityDecoy(t *testing.T) {
+	c, fx := newTestClient(t)
+	fx.on("/CommunityQuery?", `{"data":{"aaa":{"result":{"rest_id":"decoy","name":"x"}},"communityResults":{"result":`+communityJSON+`}}}`)
+	cm, err := c.GetCommunity(context.Background(), "77")
+	if err != nil || cm.ID != "77" {
+		t.Fatalf("got %v, %v", cm, err)
+	}
 }

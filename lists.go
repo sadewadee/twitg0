@@ -2,6 +2,7 @@ package twitg0
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -95,8 +96,8 @@ func (l *List) DeleteBanner(ctx context.Context) error {
 }
 
 // Edit changes the list and returns the updated list.
-func (l *List) Edit(ctx context.Context, opts EditListOptions) (*List, error) {
-	return l.client.EditList(ctx, l.ID, opts)
+func (l *List) Edit(ctx context.Context, update ListUpdate) (*List, error) {
+	return l.client.EditList(ctx, l.ID, update)
 }
 
 // AddMember adds a user to the list and returns the updated list.
@@ -109,17 +110,18 @@ func (l *List) RemoveMember(ctx context.Context, userID string) (*List, error) {
 	return l.client.RemoveListMember(ctx, l.ID, userID)
 }
 
-// GetTweets retrieves the tweets of the list.
+// GetTweets retrieves the tweets of the list; a count of 0 asks for 20.
 func (l *List) GetTweets(ctx context.Context, count int, cursor string) (*Result[*Tweet], error) {
 	return l.client.GetListTweets(ctx, l.ID, count, cursor)
 }
 
-// GetMembers retrieves the members of the list.
+// GetMembers retrieves the members of the list; a count of 0 asks for 20.
 func (l *List) GetMembers(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	return l.client.GetListMembers(ctx, l.ID, count, cursor)
 }
 
-// GetSubscribers retrieves the subscribers of the list.
+// GetSubscribers retrieves the subscribers of the list; a count of 0 asks
+// for 20.
 func (l *List) GetSubscribers(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	return l.client.GetListSubscribers(ctx, l.ID, count, cursor)
 }
@@ -134,89 +136,150 @@ func (l *List) Update(ctx context.Context) error {
 	return nil
 }
 
-// listFromResponse builds the list a response carries under `list`.
-func (c *Client) listFromResponse(resp any) (*List, error) {
-	if l := newList(c, findFirstMap(resp, "list")); l != nil {
+// listOrNotFound builds the list at data, or reports ErrNotFound for a list
+// X did not resolve.
+func (c *Client) listOrNotFound(data map[string]any) (*List, error) {
+	if l := newList(c, data); l != nil {
 		return l, nil
 	}
-	return nil, blcMissing(resp, ErrNotFound, "the list does not exist")
+	return nil, newErr(ErrNotFound, "the list does not exist")
 }
 
-// CreateList creates a list.
-func (c *Client) CreateList(ctx context.Context, name, description string, isPrivate bool) (*List, error) {
+// listInResponse returns the `list` object of a list document and whether
+// the response has that key at all.
+//
+// Every list document answers under data.list, so that is read first: a
+// list also embeds objects of its own, and a search that visits keys in
+// sorted order must not be left to pick among them.
+func listInResponse(resp any) (data map[string]any, found bool) {
+	if m := getMap(resp, "data", "list"); m != nil {
+		return m, true
+	}
+	all := findAll(resp, "list", true)
+	if len(all) == 0 {
+		return nil, false
+	}
+	data, _ = all[0].(map[string]any)
+	return data, true
+}
+
+// listInEntry returns the list a timeline entry or module cell carries, or
+// nil. The known paths come before the generic search for the reason given
+// at listInResponse.
+func listInEntry(entry any) map[string]any {
+	for _, path := range [][]any{
+		{"content", "itemContent", "list"},
+		{"item", "itemContent", "list"},
+	} {
+		if m := getMap(entry, path...); m != nil {
+			return m
+		}
+	}
+	return findFirstMap(entry, "list")
+}
+
+// CreateListOptions are the optional settings of CreateList.
+type CreateListOptions struct {
+	Description string
+	IsPrivate   bool // private instead of public
+}
+
+// CreateList creates a list; opts may be nil for a public list without a
+// description. It returns ErrNotFound when X answers without the new list.
+func (c *Client) CreateList(ctx context.Context, name string, opts *CreateListOptions) (*List, error) {
+	if opts == nil {
+		opts = &CreateListOptions{}
+	}
 	resp, _, err := c.gqlPost(ctx, gqlCreateList,
-		vars{"isPrivate": isPrivate, "name": name, "description": description}, createListFeatures, nil)
+		vars{"isPrivate": opts.IsPrivate, "name": name, "description": opts.Description}, createListFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.listFromResponse(resp)
+	data, _ := listInResponse(resp)
+	return c.listOrNotFound(data)
 }
 
-// DeleteList deletes a list.
+// DeleteList deletes a list. Only a failed request is an error: X answers
+// 200 for a list that is already gone.
 func (c *Client) DeleteList(ctx context.Context, listID string) error {
-	return c.blcMutate(ctx, gqlDeleteList, vars{"listId": listID}, createListFeatures, "failed to delete the list")
+	return c.blcPost(ctx, gqlDeleteList, vars{"listId": listID}, createListFeatures)
 }
 
-// EditListBanner sets the banner image of a list to an uploaded media.
+// EditListBanner sets the banner image of a list to an uploaded media. Only
+// a failed request is an error.
 func (c *Client) EditListBanner(ctx context.Context, listID, mediaID string) error {
-	return c.blcMutate(ctx, gqlEditListBanner, vars{"listId": listID, "mediaId": mediaID}, listFeatures,
-		"failed to edit the list banner")
+	return c.blcPost(ctx, gqlEditListBanner, vars{"listId": listID, "mediaId": mediaID}, listFeatures)
 }
 
-// DeleteListBanner removes the custom banner of a list.
+// DeleteListBanner removes the custom banner of a list. Only a failed
+// request is an error.
 func (c *Client) DeleteListBanner(ctx context.Context, listID string) error {
-	return c.blcMutate(ctx, gqlDeleteListBanner, vars{"listId": listID}, listFeatures,
-		"failed to delete the list banner")
+	return c.blcPost(ctx, gqlDeleteListBanner, vars{"listId": listID}, listFeatures)
 }
 
-// EditListOptions selects what EditList changes; zero fields are left as
-// they are.
-type EditListOptions struct {
-	Name        string  // new name, "" keeps the current one
-	Description *string // new description, nil keeps the current one
-	IsPrivate   *bool   // true makes the list private, false public, nil keeps it
+// ListUpdate selects what EditList changes. A nil field keeps its current
+// value.
+type ListUpdate struct {
+	Name        *string
+	Description *string
+	IsPrivate   *bool // true makes the list private, false public
 }
 
 // EditList changes the name, description or visibility of a list and returns
-// the updated list.
-func (c *Client) EditList(ctx context.Context, listID string, opts EditListOptions) (*List, error) {
+// the updated list, or ErrNotFound when X answers without it.
+func (c *Client) EditList(ctx context.Context, listID string, update ListUpdate) (*List, error) {
 	v := vars{"listId": listID}
-	if opts.Name != "" {
-		v["name"] = opts.Name
+	if update.Name != nil {
+		v["name"] = *update.Name
 	}
-	if opts.Description != nil {
-		v["description"] = *opts.Description
+	if update.Description != nil {
+		v["description"] = *update.Description
 	}
-	if opts.IsPrivate != nil {
-		v["isPrivate"] = *opts.IsPrivate
+	if update.IsPrivate != nil {
+		v["isPrivate"] = *update.IsPrivate
 	}
 	resp, _, err := c.gqlPost(ctx, gqlUpdateList, v, listFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.listFromResponse(resp)
+	data, _ := listInResponse(resp)
+	return c.listOrNotFound(data)
 }
 
 // AddListMember adds a user to a list and returns the updated list.
 func (c *Client) AddListMember(ctx context.Context, listID, userID string) (*List, error) {
-	return c.listMemberMutation(ctx, gqlListAddMember, listID, userID)
+	resp, _, err := c.gqlPost(ctx, gqlListAddMember, vars{"listId": listID, "userId": userID}, listFeatures, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.listMemberResult(resp)
 }
 
 // RemoveListMember removes a user from a list and returns the updated list.
 func (c *Client) RemoveListMember(ctx context.Context, listID, userID string) (*List, error) {
-	return c.listMemberMutation(ctx, gqlListRemoveMember, listID, userID)
-}
-
-func (c *Client) listMemberMutation(ctx context.Context, endpoint, listID, userID string) (*List, error) {
-	resp, _, err := c.gqlPost(ctx, endpoint, vars{"listId": listID, "userId": userID}, listFeatures, nil)
+	resp, _, err := c.gqlPost(ctx, gqlListRemoveMember, vars{"listId": listID, "userId": userID}, listFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.listFromResponse(resp)
+	if err := fatalBodyError(resp, "list", "failed to remove the list member"); err != nil {
+		return nil, err
+	}
+	return c.listMemberResult(resp)
 }
 
-// GetLists retrieves the lists the authenticated account owns or follows.
+// listMemberResult reads the list a membership mutation answers with.
+func (c *Client) listMemberResult(resp any) (*List, error) {
+	data := getMap(resp, "data", "list")
+	if data == nil {
+		return nil, blcMissing(resp, ErrNotFound, "the list does not exist")
+	}
+	return c.listOrNotFound(data)
+}
+
+// GetLists retrieves the lists the authenticated account owns or follows. A
+// count of 0 asks for 100.
 func (c *Client) GetLists(ctx context.Context, count int, cursor string) (*Result[*List], error) {
+	count = blcCount(count, 100)
 	v := vars{"count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -236,7 +299,7 @@ func (c *Client) GetLists(ctx context.Context, count int, cursor string) (*Resul
 		return emptyResult[*List](), nil
 	}
 	var lists []*List
-	for _, item := range listOwnedModuleItems(entries) {
+	for _, item := range listSecondModule(entries) {
 		// A cell can carry a `list` X did not resolve; newList skips it
 		// rather than losing the rest of the page with it.
 		if l := newList(c, getMap(item, "item", "itemContent", "list")); l != nil {
@@ -252,45 +315,42 @@ func (c *Client) GetLists(ctx context.Context, count int, cursor string) (*Resul
 	}), nil
 }
 
-// listOwnedModuleItems returns the cells of the module that holds the
-// account's own and followed lists. The page leads with a "lists to follow"
-// suggestion module, so it is the second module of the timeline; the entry
-// id is checked first so that a page without suggestions still works.
-func listOwnedModuleItems(entries []any) []any {
+// listSecondModule returns the cells of the second `items` list of the lists
+// page, wherever it sits, like the original. The page leads with a "lists to
+// follow" suggestion module; the account's own and followed lists are in the
+// one after it. A page with fewer than two yields none.
+func listSecondModule(entries []any) []any {
 	var modules [][]any
-	for i := range entries {
-		items := getSlice(entries, i, "content", "items")
-		if items == nil {
-			continue
+	for _, v := range findAll(entries, "items", false) {
+		if items, ok := v.([]any); ok {
+			modules = append(modules, items)
 		}
-		if strings.HasPrefix(getStr(entries, i, "entryId"), "owned-subscribed-list-module") {
-			return items
-		}
-		modules = append(modules, items)
 	}
-	if len(modules) >= 2 {
-		return modules[1]
+	if len(modules) < 2 {
+		return nil
 	}
-	return nil
+	return modules[1]
 }
 
-// GetList fetches a list by id.
+// GetList fetches a list by id. It returns ErrNotFound for a deleted or
+// unknown list, and a plain error when X answers without any list at all.
 func (c *Client) GetList(ctx context.Context, listID string) (*List, error) {
 	resp, _, err := c.gqlGet(ctx, gqlListByRestId, vars{"listId": listID}, listFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.listFromResponse(resp)
+	data, found := listInResponse(resp)
+	if !found {
+		return nil, fmt.Errorf("twitg0: invalid list id: %s", listID)
+	}
+	return c.listOrNotFound(data)
 }
 
-// listConversationIDs returns every tweet id of a conversation module, when
-// X ships them.
-func listConversationIDs(content map[string]any) []string {
-	return getStrSlice(content, "metadata", "conversationMetadata", "allTweetIds")
-}
-
-// GetListTweets retrieves the tweets of a list, newest first.
+// GetListTweets retrieves the tweets of a list, newest first. A count of 0
+// asks for 20. A response without a timeline - what X sends for a list that
+// does not exist - is an error on every page, the first or a later one.
 func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cursor string) (*Result[*Tweet], error) {
+	count = blcCount(count, 20)
 	v := vars{"listId": listID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -301,10 +361,7 @@ func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cu
 	}
 	entries, ok := findFirst(resp, "entries").([]any)
 	if !ok {
-		if cursor != "" {
-			return emptyResult[*Tweet](), nil
-		}
-		return nil, blcMissing(resp, ErrNotFound, "invalid list id: "+listID)
+		return nil, fmt.Errorf("twitg0: invalid list id: %s", listID)
 	}
 	var tweets []*Tweet
 	for _, entry := range entries {
@@ -317,7 +374,7 @@ func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cu
 		case strings.HasPrefix(id, "list-conversation"):
 			// A reply chain arrives as one module holding several tweets.
 			content := getMap(entry, "content")
-			ids := listConversationIDs(content)
+			ids := getStrSlice(content, "metadata", "conversationMetadata", "allTweetIds")
 			for _, sub := range getSlice(content, "items") {
 				if t := tweetFromData(c, sub); t != nil {
 					t.ConversationIDs = ids
@@ -326,6 +383,7 @@ func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cu
 			}
 		}
 	}
+	// X treats count as a hint here; newResult keeps the surplus for Next.
 	return newResult(tweets, count, lastCursor(entries), "", func(ctx context.Context, cur string) (*Result[*Tweet], error) {
 		return c.GetListTweets(ctx, listID, count, cur)
 	}), nil
@@ -333,6 +391,7 @@ func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cu
 
 // listUsers retrieves one page of the users attached to a list.
 func (c *Client) listUsers(ctx context.Context, endpoint, listID string, count int, cursor string) (*Result[*User], error) {
+	count = blcCount(count, 20)
 	v := vars{"listId": listID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -346,17 +405,15 @@ func (c *Client) listUsers(ctx context.Context, endpoint, listID string, count i
 	var users []*User
 	for _, entry := range findFirstSlice(resp, "entries") {
 		id := getStr(entry, "entryId")
-		if strings.HasPrefix(id, "cursor-bottom") {
+		if strings.HasPrefix(id, "user") {
+			// An entry X could not resolve (deleted or restricted user)
+			// arrives without `result`.
+			if data := blcUserResult(entry); data != nil {
+				users = append(users, newUser(c, data))
+			}
+		} else if strings.HasPrefix(id, "cursor-bottom") {
 			next = getStr(entry, "content", "value")
 			break
-		}
-		if !strings.HasPrefix(id, "user") {
-			continue
-		}
-		// An entry X could not resolve (deleted or restricted user)
-		// arrives without `result`.
-		if data := findFirstMap(entry, "result"); data != nil {
-			users = append(users, newUser(c, data))
 		}
 	}
 	return newResult(users, count, next, "", func(ctx context.Context, cur string) (*Result[*User], error) {
@@ -364,18 +421,20 @@ func (c *Client) listUsers(ctx context.Context, endpoint, listID string, count i
 	}), nil
 }
 
-// GetListMembers retrieves the members of a list.
+// GetListMembers retrieves the members of a list; a count of 0 asks for 20.
 func (c *Client) GetListMembers(ctx context.Context, listID string, count int, cursor string) (*Result[*User], error) {
 	return c.listUsers(ctx, gqlListMembers, listID, count, cursor)
 }
 
-// GetListSubscribers retrieves the subscribers of a list.
+// GetListSubscribers retrieves the subscribers of a list; a count of 0 asks
+// for 20.
 func (c *Client) GetListSubscribers(ctx context.Context, listID string, count int, cursor string) (*Result[*User], error) {
 	return c.listUsers(ctx, gqlListSubscribers, listID, count, cursor)
 }
 
-// SearchList searches lists.
+// SearchList searches lists; a count of 0 asks for 20.
 func (c *Client) SearchList(ctx context.Context, query string, count int, cursor string) (*Result[*List], error) {
+	count = blcCount(count, 20)
 	resp, err := c.searchTimeline(ctx, query, "Lists", count, cursor)
 	if err != nil {
 		return nil, err
