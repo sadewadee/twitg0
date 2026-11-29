@@ -299,12 +299,18 @@ func TestTweetMutations(t *testing.T) {
 			t.Errorf("%s: unexpected body %s", tc.name, fx.Last(match).Body)
 		}
 
-		// X refuses with a 200: the errors array is the only sign.
+		// X refuses with a 200: the errors array is the only sign. A refusal
+		// stays an error; code 139 names it.
 		fx.On(match, `{"errors":[{"message":"already done","code":139}],"data":{}}`)
 		err := tc.do(ctx, c, "5")
 		var apiErr *twitg0.APIError
-		if !errors.As(err, &apiErr) || apiErr.Kind != twitg0.ErrTwitter || apiErr.Code != 139 || apiErr.Message != "already done" {
-			t.Errorf("%s: want ErrTwitter code 139, got %v", tc.name, err)
+		if !errors.As(err, &apiErr) || !errors.Is(err, twitg0.ErrAlreadyDone) || apiErr.Code != 139 || apiErr.Message != "already done" {
+			t.Errorf("%s: want ErrAlreadyDone code 139, got %v", tc.name, err)
+		}
+		// A code without a specific kind keeps the generic one.
+		fx.On(match, `{"errors":[{"message":"odd","code":999}],"data":{}}`)
+		if err := tc.do(ctx, c, "5"); !errors.As(err, &apiErr) || apiErr.Kind != twitg0.ErrTwitter || apiErr.Code != 999 {
+			t.Errorf("%s: want ErrTwitter code 999, got %v", tc.name, err)
 		}
 	}
 }

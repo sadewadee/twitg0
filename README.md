@@ -121,6 +121,20 @@ Stop on an empty page, not on an empty cursor.
 | `ErrAccountLocked`, `ErrAccountSuspended` | The account needs attention in a browser |
 | `ErrNotFound` | Gone — or, if it comes and goes, a stale transaction key: call `client.RefreshTransaction()` |
 | `ErrForbidden` with a Cloudflare HTML body | X rejected the TLS fingerprint — see below |
+| `ErrAutomated` | X judged the action automated (code 226) — slow down |
+| `ErrActionLimit` | a daily cap on tweets or follows (also matches `ErrTooManyRequests`) |
+| `ErrAlreadyDone` | already liked / retweeted |
+| `ErrProtected`, `ErrCannotDM`, `ErrReplyRestricted` | X refused this account access |
+| `ErrDuplicateTweet`, `ErrTweetTooLong` | the tweet was refused (also match `ErrCouldNotTweet`) |
+
+The specific errors wrap the broad ones, so `errors.Is(err, twitg0.ErrForbidden)` also holds for an `ErrAutomated`. Two helpers say what to do:
+
+```go
+switch {
+case twitg0.IsThrottled(err):      // rate limit, daily cap or "automated": pause this account
+case twitg0.IsSessionProblem(err): // cookies expired, account locked or suspended: re-export cookies
+}
+```
 
 ## Cloudflare 403s and TLS fingerprints
 

@@ -153,6 +153,19 @@ func TestServeSearch(t *testing.T) {
 	}
 }
 
+func TestServeErrorKinds(t *testing.T) {
+	c, fx := activatedGuest(t)
+	base := apiServer(t, c, "")
+	fx.OnStatus("UserByScreenName", 403, `{"errors":[{"code":226,"message":"automated"}]}`)
+	if r := get(t, base+"/v1/users/gopher"); r.status != 429 || errorCode(r) != "action_blocked" {
+		t.Errorf("automated: %d %s", r.status, r.text)
+	}
+	fx.OnStatus("UserByScreenName", 403, `{"errors":[{"code":179,"message":"protected"}]}`)
+	if r := get(t, base+"/v1/users/gopher"); r.status != 403 || errorCode(r) != "forbidden" {
+		t.Errorf("protected: %d %s", r.status, r.text)
+	}
+}
+
 func TestServeToken(t *testing.T) {
 	c, fx := activatedGuest(t)
 	base := apiServer(t, c, "s3cret")
@@ -229,7 +242,7 @@ func TestSpecCoversRoutes(t *testing.T) {
 		t.Errorf("openapi.yaml documents\n  %s\nbut the server serves\n  %s",
 			strings.Join(documented, "\n  "), strings.Join(served, "\n  "))
 	}
-	for _, code := range []string{"bad_request", "unauthorized", "login_required", "not_found", "rate_limited", "upstream_error", "session_unusable", "timeout"} {
+	for _, code := range []string{"bad_request", "unauthorized", "login_required", "forbidden", "not_found", "rate_limited", "action_blocked", "upstream_error", "session_unusable", "timeout"} {
 		if !strings.Contains(spec, code) {
 			t.Errorf("error code %q is not documented", code)
 		}
