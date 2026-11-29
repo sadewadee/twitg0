@@ -47,7 +47,8 @@ func TestGetNotifications(t *testing.T) {
 		t.Errorf("query = %v", q)
 	}
 
-	// Newest first, whatever order the map came in.
+	// In the order of the timeline entries, whatever order the map came in;
+	// the one no entry names (ODD) follows.
 	n := page.Items[0]
 	if n.ID != "NEW" || n.TimestampMs != 1700000009999 || n.Message != "Alice liked your post" || getStr(n.Icon, "id") != "heart_icon" ||
 		n.Time().UnixMilli() != 1700000009999 || n.String() != `<Notification id="NEW">` {
@@ -60,15 +61,15 @@ func TestGetNotifications(t *testing.T) {
 		len(n.Tweet.Hashtags) != 1 || n.Tweet.User == nil || n.Tweet.User.ScreenName != "me" {
 		t.Errorf("bad tweet: %+v", n.Tweet)
 	}
-	// A notification of another template has neither tweet nor user.
-	if odd := page.Items[1]; odd.ID != "ODD" || odd.Tweet != nil || odd.FromUser != nil {
-		t.Errorf("bad notification: %+v", odd)
+	if old := page.Items[1]; old.ID != "OLD" || old.Tweet != nil || old.FromUser == nil || old.FromUser.ID != "100" {
+		t.Errorf("bad notification: %+v", old)
 	}
 
 	// The surplus comes out of the buffer, the page after it off the cursor.
 	rest, err := page.Next(ctx)
-	if err != nil || rest.Len() != 1 || rest.Items[0].ID != "OLD" || rest.Items[0].Tweet != nil ||
-		rest.Items[0].FromUser.ID != "100" || fx.count("notifications/all.json") != 1 {
+	// A notification of another template has neither tweet nor user.
+	if err != nil || rest.Len() != 1 || rest.Items[0].ID != "ODD" || rest.Items[0].Tweet != nil ||
+		rest.Items[0].FromUser != nil || fx.count("notifications/all.json") != 1 {
 		t.Fatalf("bad buffered page: %+v, %v", rest, err)
 	}
 	if _, err = rest.Next(ctx); err != nil {
@@ -76,6 +77,15 @@ func TestGetNotifications(t *testing.T) {
 	}
 	if q := fx.last("notifications/all.json").Query; q["cursor"] != "BOTTOMCUR" || q["count"] != "2" {
 		t.Errorf("next query = %v", q)
+	}
+}
+
+// Without entries naming them, notifications fall back to newest first.
+func TestNotificationSortFallback(t *testing.T) {
+	ns := []*Notification{{ID: "a", TimestampMs: 1}, {ID: "b", TimestampMs: 3}, {ID: "c", TimestampMs: 2}}
+	notificationSort(ns, nil)
+	if ns[0].ID != "b" || ns[1].ID != "c" || ns[2].ID != "a" {
+		t.Errorf("order = %s %s %s", ns[0].ID, ns[1].ID, ns[2].ID)
 	}
 }
 

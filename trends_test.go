@@ -43,6 +43,9 @@ func TestGetTrends(t *testing.T) {
 	}
 
 	// X hands back its own number of trends; count trims.
+	if _, err = c.GetTrends(ctx, TrendsNews, 0, nil); err != nil || !strings.Contains(fx.last("GenericTimelineById").Query["variables"], `"count":20`) {
+		t.Errorf("count 0 must send the default 20: %v", err)
+	}
 	if trends, err = c.GetTrends(ctx, "Trending", 2, nil); err != nil || len(trends) != 2 {
 		t.Fatalf("trimmed trends = %v, %v", trends, err)
 	}
@@ -50,8 +53,11 @@ func TestGetTrends(t *testing.T) {
 		t.Errorf("variables = %s", v)
 	}
 
-	if _, err = c.GetTrends(ctx, "politics", 20, nil); err == nil {
-		t.Error("want an error for an unknown category")
+	// An unknown category is an empty answer, as in the original, and costs
+	// no request.
+	before := len(fx.calls)
+	if trends, err = c.GetTrends(ctx, "politics", 20, nil); err != nil || len(trends) != 0 || len(fx.calls) != before {
+		t.Errorf("unknown category: %v, %v, %d requests", trends, err, len(fx.calls)-before)
 	}
 }
 
@@ -122,7 +128,7 @@ func TestPlaceTrends(t *testing.T) {
 	}
 	tokyo := locs[1]
 	if tokyo.Name != "Tokyo" || tokyo.Country != "Japan" || tokyo.CountryCode != "JP" || tokyo.ParentID != 23424856 ||
-		tokyo.PlaceTypeCode != 7 || tokyo.PlaceTypeName != "Town" || tokyo.String() != `<Location name="Tokyo" woeid=1118370>` {
+		tokyo.PlaceType.Code != 7 || tokyo.PlaceType.Name != "Town" || tokyo.String() != `<Location name="Tokyo" woeid=1118370>` {
 		t.Errorf("bad location: %+v", tokyo)
 	}
 

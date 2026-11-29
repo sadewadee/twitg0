@@ -39,18 +39,18 @@ func TestGeoSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	q = fx.last("geo/reverse_geocode.json").Query
-	if q["lat"] != "0" || q["long"] != "0" || q["accuracy"] != "500ft" || q["granularity"] != "city" || q["max_results"] != "3" {
+	if q["lat"] != "0.0" || q["long"] != "0.0" || q["accuracy"] != "500ft" || q["granularity"] != "city" || q["max_results"] != "3" {
 		t.Errorf("query = %v", q)
 	}
 
-	if places, err = c.SearchGeo(ctx, SearchGeoOptions{Query: "Tokyo Tower", IP: "74.125.19.104", MaxResults: 5}); err != nil || len(places) != 1 {
+	if places, err = c.SearchGeo(ctx, GeoQuery{Query: "Tokyo Tower", IP: "74.125.19.104", MaxResults: 5}); err != nil || len(places) != 1 {
 		t.Fatalf("%v, %v", places, err)
 	}
 	q = fx.last("geo/search.json").Query
 	if q["query"] != "Tokyo Tower" || q["ip"] != "74.125.19.104" || q["max_results"] != "5" || len(q) != 3 {
 		t.Errorf("query = %v", q)
 	}
-	if _, err = c.SearchGeo(ctx, SearchGeoOptions{Point: &GeoPoint{Lat: 35.5, Long: 139.75}, Granularity: "admin"}); err != nil {
+	if _, err = c.SearchGeo(ctx, GeoQuery{Point: &GeoPoint{Lat: 35.5, Long: 139.75}, Granularity: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	q = fx.last("geo/search.json").Query
@@ -69,13 +69,13 @@ func TestGeoErrors(t *testing.T) {
 		t.Fatalf("%v, %v", places, err)
 	}
 	fx.on("geo/search.json", `{"errors":[{"code":12,"message":"Invalid parameters."}]}`)
-	_, err := c.SearchGeo(ctx, SearchGeoOptions{})
+	_, err := c.SearchGeo(ctx, GeoQuery{})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || !errors.Is(err, ErrTwitter) || apiErr.Code != 12 || apiErr.Message != "Invalid parameters." {
 		t.Fatalf("want ErrTwitter code 12, got %v", err)
 	}
 	fx.on("geo/search.json", `{}`)
-	if places, err := c.SearchGeo(ctx, SearchGeoOptions{Query: "x"}); err != nil || len(places) != 0 {
+	if places, err := c.SearchGeo(ctx, GeoQuery{Query: "x"}); err != nil || len(places) != 0 {
 		t.Fatalf("%v, %v", places, err)
 	}
 }
@@ -102,9 +102,6 @@ func TestGetPlace(t *testing.T) {
 		t.Errorf("not refreshed: %+v", partial)
 	}
 
-	if _, err = c.GetPlace(ctx, ""); err == nil {
-		t.Error("want an error for an empty id")
-	}
 	if err = (&Place{ID: "x"}).Update(ctx); err == nil {
 		t.Error("want an error from a detached place")
 	}

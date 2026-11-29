@@ -68,11 +68,21 @@ func TestGetList(t *testing.T) {
 	}
 
 	// A deleted or unknown id gets a shell with the id and nothing else.
-	for _, body := range []string{`{"data":{"list":{"id_str":"55"}}}`, `{"data":{"list":{}}}`, `{"data":{}}`} {
+	for _, body := range []string{`{"data":{"list":{"id_str":"55"}}}`, `{"data":{"list":{}}}`} {
 		fx.on("/ListByRestId?", body)
 		if _, err = c.GetList(ctx, "55"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%s: want ErrNotFound, got %v", body, err)
 		}
+	}
+}
+
+// No list key at all is the original's ValueError, not "not found".
+func TestGetListMissingKey(t *testing.T) {
+	c, fx := newTestClient(t)
+	fx.on("/ListByRestId?", `{"data":{}}`)
+	_, err := c.GetList(context.Background(), "55")
+	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "invalid list id") {
+		t.Fatalf("got %v", err)
 	}
 }
 
@@ -81,7 +91,7 @@ func TestListMutations(t *testing.T) {
 	ctx := context.Background()
 	fx.on("POST https://x.com/i/api/graphql/", `{"data":{"list":`+listJSON+`}}`)
 
-	l, err := c.CreateList(ctx, "Gophers", "go people", true)
+	l, err := c.CreateList(ctx, "Gophers", &CreateListOptions{Description: "go people", IsPrivate: true})
 	if err != nil || l.ID != "55" {
 		t.Fatalf("created %v err=%v", l, err)
 	}
@@ -92,12 +102,13 @@ func TestListMutations(t *testing.T) {
 	}
 
 	// Only what was set is sent, and an explicit "" / false counts as set.
-	if _, err = l.Edit(ctx, EditListOptions{Name: "Rustaceans"}); err != nil {
+	rust := "Rustaceans"
+	if _, err = l.Edit(ctx, ListUpdate{Name: &rust}); err != nil {
 		t.Fatal(err)
 	}
 	blcWantVars(t, fx.last("/UpdateList"), `{"listId":"55","name":"Rustaceans"}`)
 	empty, public := "", false
-	if _, err = c.EditList(ctx, "55", EditListOptions{Description: &empty, IsPrivate: &public}); err != nil {
+	if _, err = c.EditList(ctx, "55", ListUpdate{Description: &empty, IsPrivate: &public}); err != nil {
 		t.Fatal(err)
 	}
 	blcWantVars(t, fx.last("/UpdateList"), `{"listId":"55","description":"","isPrivate":false}`)
@@ -134,9 +145,18 @@ func TestListMutations(t *testing.T) {
 	}
 	blcWantVars(t, fx.last("/DeleteList"), `{"listId":"55"}`)
 
-	fx.on("/DeleteList", `{"errors":[{"message":"no such list"}],"data":{}}`)
-	if err = c.DeleteList(ctx, "55"); !errors.Is(err, ErrTwitter) || !strings.Contains(err.Error(), "no such list") {
-		t.Fatalf("want the body error, got %v", err)
+	// Python returns the response of these: a 200 answer is success.
+	for _, body := range []string{`{"errors":[{"message":"no such list"}],"data":{}}`, `{"errors":[{"message":"x"}],"data":{"list_delete":null}}`} {
+		fx.on("POST https://x.com/i/api/graphql/", body)
+		if err = c.DeleteList(ctx, "55"); err != nil {
+			t.Fatalf("DeleteList with %s: %v", body, err)
+		}
+		if err = c.EditListBanner(ctx, "55", "m1"); err != nil {
+			t.Fatalf("EditListBanner with %s: %v", body, err)
+		}
+		if err = c.DeleteListBanner(ctx, "55"); err != nil {
+			t.Fatalf("DeleteListBanner with %s: %v", body, err)
+		}
 	}
 }
 
@@ -224,13 +244,19 @@ func TestGetListTweets(t *testing.T) {
 	}
 	blcWantVars(t, fx.last("/ListLatestTweetsTimeline?"), `{"listId":"55","count":20,"cursor":"BOT"}`)
 
+	// No timeline is an error on every page, the first or a later one.
 	fx.on("/ListLatestTweetsTimeline?", `{"data":{"list":{}}}`)
-	if _, err = c.GetListTweets(ctx, "0", 20, ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("want ErrNotFound, got %v", err)
+	for _, cur := range []string{"", "BOT"} {
+		if _, err = c.GetListTweets(ctx, "0", 20, cur); err == nil || !strings.Contains(err.Error(), "invalid list id") {
+			t.Fatalf("cursor %q: want an invalid list id error, got %v", cur, err)
+		}
 	}
-	if page, err = c.GetListTweets(ctx, "55", 20, "BOT"); err != nil || page.Len() != 0 {
-		t.Fatalf("a page past the end: %v err=%v", page, err)
+	// A count of 0 sends Python's default.
+	fx.on("/ListLatestTweetsTimeline?", blcTimeline(blcTweetEntry("tweet-1", "1")))
+	if _, err = c.GetListTweets(ctx, "55", 0, ""); err != nil {
+		t.Fatal(err)
 	}
+	blcWantVars(t, fx.last("/ListLatestTweetsTimeline?"), `{"listId":"55","count":20}`)
 }
 
 func TestListUsers(t *testing.T) {
@@ -265,6 +291,14 @@ func TestListUsers(t *testing.T) {
 	if fx.count("/ListMembers?") != 1 || fx.count("/ListSubscribers?") != 2 {
 		t.Errorf("requests: members=%d subscribers=%d", fx.count("/ListMembers?"), fx.count("/ListSubscribers?"))
 	}
+
+	// A promoted entry carries an advertiser result next to the user's.
+	fx.on("/ListMembers?", blcTimeline(`{"entryId":"user-7","content":{"itemContent":{
+	 "promotedMetadata":{"advertiser_results":{"result":{"rest_id":"ad"}}},"user_results":{"result":{"rest_id":"7"}}}}}`))
+	if page, err = c.GetListMembers(ctx, "55", 0, ""); err != nil || page.Len() != 1 || page.Items[0].ID != "7" {
+		t.Fatalf("decoy = %v err=%v", page, err)
+	}
+	blcWantVars(t, fx.last("/ListMembers?"), `{"listId":"55","count":20}`)
 
 	// The last page has no bottom cursor.
 	fx.on("/ListMembers?", blcTimeline(user("1")))

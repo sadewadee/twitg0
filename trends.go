@@ -3,7 +3,6 @@ package twitg0
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -68,7 +67,7 @@ func (c *Client) trendsFromItems(items []any) []*Trend {
 // TrendsOptions tunes GetTrends. The zero value is the default.
 type TrendsOptions struct {
 	// Attempts is how many requests GetTrends may make while X answers
-	// without any trend; 0 means the default of 3.
+	// without any trend; 0 means the default of 3 and 1 turns retrying off.
 	Attempts int
 	// ExtraVariables are added on top of the request variables. Typically
 	// {"candidate_source": "trends"} when the call finds nothing otherwise.
@@ -78,12 +77,14 @@ type TrendsOptions struct {
 const trendsDefaultAttempts = 3
 
 // GetTrends fetches the trending topics of a category, at most count of
-// them (0 for all X sends). opts may be nil.
+// them; a count of 0 asks for 20. opts may be nil. A category X has no tab
+// for yields no trends and no error.
 func (c *Client) GetTrends(ctx context.Context, category TrendCategory, count int, opts *TrendsOptions) ([]*Trend, error) {
 	timelineID, ok := timelineIDs[strings.ToLower(string(category))]
 	if !ok {
-		return nil, fmt.Errorf("twitg0: unknown trend category %q", category)
+		return nil, nil
 	}
+	count = blcCount(count, 20)
 	if opts == nil {
 		opts = &TrendsOptions{}
 	}
@@ -91,8 +92,11 @@ func (c *Client) GetTrends(ctx context.Context, category TrendCategory, count in
 	// gets a couple more tries. The tries are counted: a category that never
 	// yields trends would otherwise loop until X rate-limits the account.
 	attempts := opts.Attempts
-	if attempts <= 0 {
+	switch {
+	case attempts == 0:
 		attempts = trendsDefaultAttempts
+	case attempts < 0:
+		attempts = 1
 	}
 	v := merge(vars{"timelineId": timelineID, "count": count}, opts.ExtraVariables)
 	for ; attempts > 0; attempts-- {
@@ -141,14 +145,13 @@ func (c *Client) GetExplorePage(ctx context.Context) ([]*Trend, error) {
 // Location is a place X publishes trends for. See
 // Client.GetAvailableLocations.
 type Location struct {
-	WOEID         int // "where on earth" id, what GetPlaceTrends takes
-	Name          string
-	Country       string
-	CountryCode   string
-	ParentID      int // WOEID of the enclosing location
-	PlaceTypeCode int
-	PlaceTypeName string // e.g. "Town", "Country", "Supername"
-	URL           string
+	WOEID       int // "where on earth" id, what GetPlaceTrends takes
+	Name        string
+	Country     string
+	CountryCode string
+	ParentID    int // WOEID of the enclosing location
+	PlaceType   LocationPlaceType
+	URL         string
 
 	// Raw is the payload the location was built from.
 	Raw map[string]any `json:"-"`
@@ -156,18 +159,26 @@ type Location struct {
 	client *Client
 }
 
+// LocationPlaceType says what kind of place a Location is.
+type LocationPlaceType struct {
+	Code int
+	Name string // e.g. "Town", "Country", "Supername"
+}
+
 func newLocation(c *Client, data map[string]any) *Location {
 	return &Location{
-		client:        c,
-		Raw:           data,
-		WOEID:         int(getInt(data, "woeid")),
-		Name:          getStr(data, "name"),
-		Country:       getStr(data, "country"),
-		CountryCode:   getStr(data, "countryCode"),
-		ParentID:      int(getInt(data, "parentid")),
-		PlaceTypeCode: int(getInt(data, "placeType", "code")),
-		PlaceTypeName: getStr(data, "placeType", "name"),
-		URL:           getStr(data, "url"),
+		client:      c,
+		Raw:         data,
+		WOEID:       int(getInt(data, "woeid")),
+		Name:        getStr(data, "name"),
+		Country:     getStr(data, "country"),
+		CountryCode: getStr(data, "countryCode"),
+		ParentID:    int(getInt(data, "parentid")),
+		PlaceType: LocationPlaceType{
+			Code: int(getInt(data, "placeType", "code")),
+			Name: getStr(data, "placeType", "name"),
+		},
+		URL: getStr(data, "url"),
 	}
 }
 
@@ -206,11 +217,19 @@ type PlaceTrends struct {
 	Trends    []*PlaceTrend
 	AsOf      string // when the list was requested, RFC 3339
 	CreatedAt string // when X computed the list, RFC 3339
-	// Locations are the places the list is for; only Name and WOEID are set.
-	Locations []*Location
+	// Locations are the places the list is for.
+	Locations []TrendLocation
 
 	// Raw is the payload the list was built from.
 	Raw map[string]any `json:"-"`
+}
+
+// TrendLocation names a place a PlaceTrends list is for. X sends nothing
+// more than this with the list; GetAvailableLocations has the full
+// Location.
+type TrendLocation struct {
+	Name  string
+	WOEID int
 }
 
 // GetAvailableLocations lists the locations X publishes trends for.
@@ -229,7 +248,8 @@ func (c *Client) GetAvailableLocations(ctx context.Context) ([]*Location, error)
 }
 
 // GetPlaceTrends fetches the top 50 trending topics of a location. woeid
-// comes from GetAvailableLocations; 1 is worldwide.
+// comes from GetAvailableLocations; 1 is worldwide. It returns ErrNotFound
+// when X has no trends for the location.
 func (c *Client) GetPlaceTrends(ctx context.Context, woeid int) (*PlaceTrends, error) {
 	resp, _, err := c.get(ctx, v11PlaceTrends, &call{Query: url.Values{"id": {strconv.Itoa(woeid)}}})
 	if err != nil {
@@ -253,9 +273,7 @@ func (c *Client) GetPlaceTrends(ctx context.Context, woeid int) (*PlaceTrends, e
 		}
 	}
 	for _, l := range getSlice(data, "locations") {
-		if m, ok := l.(map[string]any); ok {
-			pt.Locations = append(pt.Locations, newLocation(c, m))
-		}
+		pt.Locations = append(pt.Locations, TrendLocation{Name: getStr(l, "name"), WOEID: int(getInt(l, "woeid"))})
 	}
 	return pt, nil
 }
