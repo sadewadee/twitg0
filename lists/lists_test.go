@@ -137,9 +137,14 @@ func TestListMutations(t *testing.T) {
 	}
 	fakex.BlcWantVars(t, fx.Last("/DeleteList"), `{"listId":"55"}`)
 
+	// A 200 answer is a success even with an errors array, as in twifork.
 	fx.On("/DeleteList", `{"errors":[{"message":"no such list"}],"data":{}}`)
-	if err = Delete(ctx, c, "55"); !errors.Is(err, twitg0.ErrTwitter) || !strings.Contains(err.Error(), "no such list") {
-		t.Fatalf("want the body error, got %v", err)
+	if err = Delete(ctx, c, "55"); err != nil {
+		t.Fatalf("a 200 answer must be a success, got %v", err)
+	}
+	fx.OnStatus("/DeleteList", 404, `{}`)
+	if err = Delete(ctx, c, "55"); !errors.Is(err, twitg0.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
 
