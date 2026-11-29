@@ -37,7 +37,16 @@ type Media struct {
 	// variants are listed; the HLS playlist stays in Raw.
 	Streams []*Stream
 
-	// Raw is the media entity as X sent it (sizes, features, focus rects...).
+	// As X sent them: the rendition sizes ("thumb", "small", "large"...),
+	// the original dimensions with the focus rectangles X crops to, the
+	// photo's features (detected faces), and a video's video_info.
+	Sizes        map[string]any
+	OriginalInfo map[string]any
+	FocusRects   []any
+	Features     map[string]any
+	VideoInfo    map[string]any
+
+	// Raw is the media entity as X sent it.
 	Raw map[string]any `json:"-"`
 
 	s *core.Session
@@ -68,6 +77,11 @@ func Parse(c *twitg0.Client, data map[string]any) *Media {
 		Width:          int(jsonx.Int(data, "original_info", "width")),
 		Height:         int(jsonx.Int(data, "original_info", "height")),
 		DurationMillis: int(jsonx.Int(data, "video_info", "duration_millis")),
+		Sizes:          jsonx.Map(data, "sizes"),
+		OriginalInfo:   jsonx.Map(data, "original_info"),
+		FocusRects:     jsonx.Slice(data, "original_info", "focus_rects"),
+		Features:       jsonx.Map(data, "features"),
+		VideoInfo:      jsonx.Map(data, "video_info"),
 	}
 	m.AspectRatio = [2]int{
 		int(jsonx.Int(data, "video_info", "aspect_ratio", 0)),

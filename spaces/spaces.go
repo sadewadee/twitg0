@@ -108,7 +108,25 @@ type Space struct {
 	ChatToken string
 
 	// Raw is the audioSpace payload: metadata, participants, sharings...
+	// The parts of the AudioSpaceById payload, as X sent them: Raw is the
+	// whole of it.
+	Metadata     map[string]any
+	Participants map[string]any
+	Host         map[string]any
+	Chat         map[string]any
+	Tweet        map[string]any
+	Broadcast    map[string]any
+	Sharings     []any
+
 	Raw map[string]any `json:"-"`
+}
+
+// orEmpty returns m, or an empty map when X left the part out.
+func orEmpty(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
 }
 
 func newSpace(data map[string]any) *Space {
@@ -123,6 +141,13 @@ func newSpace(data map[string]any) *Space {
 		StartedAt:            jsonx.Int(meta, "started_at"),
 		ScheduledStart:       jsonx.Int(meta, "scheduled_start"),
 		ChatToken:            jsonx.Str(data, "chat", "chat_token"),
+		Metadata:             orEmpty(meta),
+		Participants:         orEmpty(jsonx.Map(data, "participants")),
+		Host:                 orEmpty(jsonx.Map(data, "host")),
+		Chat:                 orEmpty(jsonx.Map(data, "chat")),
+		Tweet:                orEmpty(jsonx.Map(data, "tweet")),
+		Broadcast:            orEmpty(jsonx.Map(data, "broadcast")),
+		Sharings:             jsonx.Slice(data, "sharings", "items"),
 		Raw:                  data,
 	}
 	// X has moved the user ids around: the creator sits under the
