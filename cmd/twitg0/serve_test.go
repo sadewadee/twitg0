@@ -19,7 +19,14 @@ import (
 // apiServer runs the REST bridge over c and returns its base URL.
 func apiServer(t *testing.T, c *twitg0.Client, token string) string {
 	t.Helper()
-	s := &server{c: c, timeout: 10 * time.Second, token: token}
+	pool := twitg0.NewPool()
+	pool.Add("test", c)
+	return poolServer(t, pool, token)
+}
+
+func poolServer(t *testing.T, pool *twitg0.Pool, token string) string {
+	t.Helper()
+	s := &server{pool: pool, timeout: 10 * time.Second, token: token}
 	srv := httptest.NewServer(s.routes())
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -160,9 +167,42 @@ func TestServeErrorKinds(t *testing.T) {
 	if r := get(t, base+"/v1/users/gopher"); r.status != 429 || errorCode(r) != "action_blocked" {
 		t.Errorf("automated: %d %s", r.status, r.text)
 	}
-	fx.OnStatus("UserByScreenName", 403, `{"errors":[{"code":179,"message":"protected"}]}`)
-	if r := get(t, base+"/v1/users/gopher"); r.status != 403 || errorCode(r) != "forbidden" {
+	// The account now rests, so the next call finds none available.
+	if r := get(t, base+"/v1/users/gopher"); r.status != 429 {
+		t.Errorf("resting pool: %d %s", r.status, r.text)
+	}
+
+	c2, fx2 := activatedGuest(t)
+	fx2.OnStatus("UserByScreenName", 403, `{"errors":[{"code":179,"message":"protected"}]}`)
+	if r := get(t, apiServer(t, c2, "")+"/v1/users/gopher"); r.status != 403 || errorCode(r) != "forbidden" {
 		t.Errorf("protected: %d %s", r.status, r.text)
+	}
+}
+
+func TestServeRotatesAccounts(t *testing.T) {
+	limited, fxL := fakex.NewClient(t, twitg0.WithRetry(twitg0.Retry{}))
+	fxL.On("user_state.json", `{"userState":"normal"}`)
+	fxL.OnStatus("UserByScreenName", 429, `{"errors":[{"code":88,"message":"Rate limit exceeded"}]}`)
+	ok, fxO := fakex.NewClient(t)
+	fxO.On("UserByScreenName", fakex.UserJSON)
+	pool := twitg0.NewPool()
+	pool.Add("limited", limited)
+	pool.Add("ok", ok)
+	base := poolServer(t, pool, "")
+
+	for range 2 {
+		if r := get(t, base+"/v1/users/gopher"); r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.text)
+		}
+	}
+	if fxL.Count("UserByScreenName") != 1 || fxO.Count("UserByScreenName") != 2 {
+		t.Errorf("calls: limited %d, ok %d", fxL.Count("UserByScreenName"), fxO.Count("UserByScreenName"))
+	}
+	h := get(t, base+"/healthz")
+	accounts, _ := h.body["accounts"].([]any)
+	first, _ := accounts[0].(map[string]any)
+	if h.body["status"] != "ok" || len(accounts) != 2 || first["name"] != "limited" || first["paused_until"] == nil {
+		t.Errorf("healthz: %s", h.text)
 	}
 }
 

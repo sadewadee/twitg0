@@ -49,6 +49,7 @@ Usage:
   twitg0 [flags] check                     test which transport x.com lets through
   twitg0 [flags] serve [-addr A] [-token T]
                                            REST API with OpenAPI docs at /docs
+  twitg0 [flags] account add|list|remove   manage saved accounts (--account NAME)
   twitg0 version
 
 Flags:
@@ -67,11 +68,13 @@ func main() {
 }
 
 type globals struct {
-	cookies string
-	proxy   string
-	chrome  bool
-	json    bool
-	timeout time.Duration
+	cookies  string
+	session  string
+	accounts stringList
+	proxy    string
+	chrome   bool
+	json     bool
+	timeout  time.Duration
 
 	retries       int
 	rateLimitWait time.Duration
@@ -85,6 +88,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 	fs := flag.NewFlagSet("twitg0", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.StringVar(&g.cookies, "cookies", "", "cookie export of a logged-in session (JSON); guest mode without it")
+	fs.StringVar(&g.session, "session", "", "session file (see account add); refreshed cookies are saved back to it")
+	fs.Var(&g.accounts, "account", "saved account to use (see account add); serve takes several")
 	fs.StringVar(&g.proxy, "proxy", "", "proxy URL, e.g. socks5://127.0.0.1:1080")
 	fs.BoolVar(&g.chrome, "chrome", false, "send Chrome's TLS and HTTP/2 fingerprint (helps against Cloudflare 403s)")
 	fs.BoolVar(&g.json, "json", false, "print the raw JSON X sent instead of a summary")
@@ -106,7 +111,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 		fs.Usage()
 		return errUsage
 	}
+	sources := 0
+	for _, set := range []bool{g.cookies != "", g.session != "", len(g.accounts) > 0} {
+		if set {
+			sources++
+		}
+	}
+	if sources > 1 {
+		fmt.Fprintln(errOut, "twitg0: use one of --cookies, --session and --account")
+		return errUsage
+	}
 	cmd, rest := fs.Arg(0), fs.Args()[1:]
+	if len(g.accounts) > 1 && cmd != "serve" {
+		fmt.Fprintln(errOut, "twitg0: several --account work only with serve")
+		return errUsage
+	}
 	if cmd == "serve" {
 		return runServe(ctx, g, rest, errOut, extra)
 	}
@@ -119,6 +138,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 		return nil
 	case "check":
 		return check(ctx, out, g, extra)
+	case "account":
+		return cmdAccount(ctx, g, rest, out, errOut, extra)
 	case "user", "tweet", "timeline", "search":
 	default:
 		fmt.Fprintf(errOut, "twitg0: unknown command %q\n\n", cmd)
@@ -131,10 +152,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 	if err != nil {
 		return err
 	}
-	c, err := newClient(ctx, g, extra)
+	ls, err := loadClients(ctx, g, extra)
 	if err != nil {
 		return err
 	}
+	defer saveAll(ls, errOut)
+	c := ls[0].client
 	switch cmd {
 	case "user":
 		return cmdUser(ctx, c, sub, out, g)
@@ -205,12 +228,17 @@ func runServe(ctx context.Context, g globals, args []string, errOut io.Writer, e
 		return errUsage
 	}
 	actx, cancel := context.WithTimeout(ctx, g.timeout)
-	c, err := newClient(actx, g, extra)
+	ls, err := loadClients(actx, g, extra)
 	cancel()
 	if err != nil {
 		return err
 	}
-	return serve(ctx, c, *addr, *token, g.timeout, errOut)
+	defer saveAll(ls, errOut)
+	pool := twitg0.NewPool()
+	for _, l := range ls {
+		pool.Add(l.name, l.client)
+	}
+	return serve(ctx, pool, *addr, *token, g.timeout, errOut)
 }
 
 func currentVersion() string {
@@ -273,33 +301,6 @@ func transportOptions(g globals, chrome bool) ([]twitg0.Option, error) {
 		return []twitg0.Option{twitg0.WithProxy(g.proxy)}, nil
 	}
 	return nil, nil
-}
-
-// newClient logs in with the cookie file, or activates a guest client.
-func newClient(ctx context.Context, g globals, extra []twitg0.Option) (*twitg0.Client, error) {
-	opts, err := options(g, g.chrome)
-	if err != nil {
-		return nil, err
-	}
-	opts = append(opts, extra...)
-	if g.cookies == "" {
-		c, err := twitg0.NewGuest(opts...)
-		if err != nil {
-			return nil, err
-		}
-		if err := c.Activate(ctx); err != nil {
-			return nil, fmt.Errorf("guest activation: %w", err)
-		}
-		return c, nil
-	}
-	c, err := twitg0.New(opts...)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.LoadCookies(g.cookies); err != nil {
-		return nil, err
-	}
-	return c, nil
 }
 
 func cmdUser(ctx context.Context, c *twitg0.Client, a subArgs, out io.Writer, g globals) error {
