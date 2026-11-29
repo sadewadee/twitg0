@@ -64,6 +64,10 @@ type session struct {
 	// loggedIn enables the account-state checks only a logged-in client
 	// can make (locked / suspended detection).
 	loggedIn bool
+
+	// Set by WithCaptchaSolver / WithUIMetrics; see unlock.go.
+	captcha   CaptchaSolver
+	uiMetrics UIMetricsSolver
 }
 
 // Option configures a Client or GuestClient.
@@ -453,23 +457,32 @@ func (s *session) request(ctx context.Context, method, rawURL string, o *call) (
 			header.Set("Content-Type", o.ContentType)
 		}
 	}
-	tid, err := s.tx.Generate(method, u.Path)
+	// attempt sends the request with a fresh transaction id: the id
+	// encodes a timestamp and X enforces it selectively, so replaying a
+	// failed attempt's id answers 404.
+	attempt := func() (any, *Response, error) {
+		tid, err := s.tx.Generate(method, u.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		header.Set("X-Client-Transaction-Id", tid)
+		resp, err := s.send(ctx, method, u.String(), header, body, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		s.mu.Lock()
+		s.lastHeader = resp.Header
+		s.mu.Unlock()
+		data, err := decodeJSON(resp.Body)
+		if err != nil {
+			data = string(resp.Body)
+		}
+		return data, resp, nil
+	}
+	cookiesBackup := s.cookieSnapshot()
+	data, resp, err := attempt()
 	if err != nil {
 		return nil, nil, err
-	}
-	header.Set("X-Client-Transaction-Id", tid)
-
-	resp, err := s.send(ctx, method, u.String(), header, body, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	s.mu.Lock()
-	s.lastHeader = resp.Header
-	s.mu.Unlock()
-
-	var data any
-	if data, err = decodeJSON(resp.Body); err != nil {
-		data = string(resp.Body)
 	}
 
 	if s.loggedIn {
@@ -484,8 +497,19 @@ func (s *session) request(ctx context.Context, method, rawURL string, o *call) (
 				return data, resp, &APIError{Kind: ErrAccountSuspended, StatusCode: resp.StatusCode, Code: code, Message: msg, Header: resp.Header}
 			}
 			if code == 326 {
-				return data, resp, &APIError{Kind: ErrAccountLocked, StatusCode: resp.StatusCode, Code: code, Header: resp.Header,
-					Message: "your account is locked; visit https://" + Domain + "/account/access to unlock it"}
+				// Without a solver, or inside an unlock already running,
+				// the caller has to deal with the lock.
+				if s.captcha == nil || ctx.Value(unlockingKey{}) != nil {
+					return data, resp, &APIError{Kind: ErrAccountLocked, StatusCode: resp.StatusCode, Code: code, Header: resp.Header,
+						Message: "your account is locked; visit https://" + Domain + "/account/access to unlock it"}
+				}
+				if err := s.unlock(ctx); err != nil {
+					return data, resp, err
+				}
+				s.restoreCookies(cookiesBackup)
+				if data, resp, err = attempt(); err != nil {
+					return nil, nil, err
+				}
 			}
 		}
 	}

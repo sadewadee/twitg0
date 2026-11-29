@@ -1,0 +1,127 @@
+[
+ {
+  "name": "basic",
+  "body": "var a=document.createElement('div');return {'rf':{'aa':1,'bb':-3,'cc':2.5},'s':'xyz'};",
+  "out": "{\"rf\": {\"aa\": 1, \"bb\": -3, \"cc\": 2.5}, \"s\": \"xyz\"}"
+ },
+ {
+  "name": "types",
+  "body": "return {'t':true,'f':false,'n':null,'u':undefined,'arr':[1,'a',[2]],'big':1e21,'small':1.5e-7,'neg0':-0,'str':'it\\'s','dq':'say \"hi\"','both':'a\\'b\"c','nl':'a\\nb','nan':0/0,'inf':1/0,'frac':0.1+0.2,'int':3.0,'big2':12345678901234567890};",
+  "out": "{\"arr\": [1, \"a\", [2]], \"big\": 1000000000000000000000, \"big2\": 12345678901234567168, \"both\": \"a\\\"b\"c\", \"dq\": \"say \"hi\"\", \"f\": False, \"frac\": 0.30000000000000004, \"inf\": inf, \"int\": 3, \"n\": None, \"nan\": nan, \"neg0\": 0, \"nl\": \"a\\nb\", \"small\": 1.5e-07, \"str\": \"it\"s\", \"t\": True, \"u\": None}"
+ },
+ {
+  "name": "string",
+  "body": "return 'plain';",
+  "out": "plain"
+ },
+ {
+  "name": "number",
+  "body": "return 42;",
+  "out": "42"
+ },
+ {
+  "name": "float",
+  "body": "return 4.5;",
+  "out": "4.5"
+ },
+ {
+  "name": "bool",
+  "body": "return true;",
+  "out": "True"
+ },
+ {
+  "name": "undef",
+  "body": "var x=1;",
+  "out": "None"
+ },
+ {
+  "name": "parent_initial",
+  "body": "var a=document.createElement('div');return {'a':typeof a.parentNode,'b':a.parentNode===null,'c':a.parentNode===undefined,'d':a.parentNode==null};",
+  "out": "{\"a\": \"undefined\", \"b\": False, \"c\": True, \"d\": True}"
+ },
+ {
+  "name": "append_ret",
+  "body": "var a=document.createElement('div');var b=document.createElement('span');var r=a.appendChild(b);return {'r':typeof r,'p':b.parentNode===a,'t':b.tagName};",
+  "out": "{\"p\": True, \"r\": \"undefined\", \"t\": \"span\"}"
+ },
+ {
+  "name": "children",
+  "body": "var a=document.createElement('div');var b=document.createElement('span');var c=document.createElement('p');a.appendChild(c);a.appendChild(b);var ch=a.children;return {'len':ch.length,'t0':ch[0].tagName,'t1':ch[1].tagName,'last':a.lastElementChild.tagName,'tch':typeof ch};",
+  "out": "{\"last\": \"p\", \"len\": 2, \"t0\": \"span\", \"t1\": \"p\", \"tch\": \"object\"}"
+ },
+ {
+  "name": "body",
+  "body": "var b=document.getElementsByTagName('body');return {'len':b.length,'t':b[0].tagName,'typ':typeof b[0]};",
+  "out": "{\"len\": 1, \"t\": \"body\", \"typ\": \"object\"}"
+ },
+ {
+  "name": "removechild",
+  "body": "var a=document.createElement('div');var b=document.createElement('span');a.appendChild(b);var r=a.removeChild(b);return {'r':typeof r,'n':a.children.length,'p':b.parentNode===a};",
+  "out": "{\"n\": 0, \"p\": True, \"r\": \"undefined\"}"
+ },
+ {
+  "name": "remove_twice",
+  "body": "var a=document.createElement('div');a.remove();a.remove();return {'ok':1};",
+  "out": null
+ },
+ {
+  "name": "last_empty",
+  "body": "var a=document.createElement('div');var l=a.lastElementChild;return {'l':typeof l};",
+  "out": "{\"l\": \"undefined\"}"
+ },
+ {
+  "name": "setattr",
+  "body": "var a=document.createElement('div');var r=a.setAttribute('id','x');a.innerText='hello';return {'r':typeof r,'i':a.innerText,'missing':typeof a.nothing, 'id': typeof a.id};",
+  "out": "{\"i\": \"hello\", \"id\": \"undefined\", \"missing\": \"undefined\", \"r\": \"undefined\"}"
+ },
+ {
+  "name": "eqpat",
+  "body": "var aaaaa=document.createElement('div');var bbbbb=document.createElement('div');bbbbb.appendChild(aaaaa);var ccccc=aaaaa.parentNode;var r=0;if(!ccccc||ccccc==bbbbb){r=7;}return {'r':r};",
+  "out": "{\"r\": 7}"
+ },
+ {
+  "name": "tagname_case",
+  "body": "var a=document.createElement('DIV');return {'t':a.tagName,'n':document.getElementsByTagName('div').length,'N':document.getElementsByTagName('DIV').length};",
+  "out": "{\"N\": 1, \"n\": 0, \"t\": \"DIV\"}"
+ },
+ {
+  "name": "throw",
+  "body": "throw new Error('boom');",
+  "out": null
+ },
+ {
+  "name": "nested_fn",
+  "body": "function f(x){return x*2;}var o={};o['k'+f(2)]=f(21);return {'rf':o,'s':'t'+f(1)};",
+  "out": "{\"rf\": {\"k4\": 42}, \"s\": \"t2\"}"
+ },
+ {
+  "name": "keyorder",
+  "body": "return {'b':1,'a':2,'10':3,'2':4};",
+  "out": "{\"10\": 3, \"2\": 4, \"a\": 2, \"b\": 1}"
+ },
+ {
+  "name": "array",
+  "body": "return [1,2,'x'];",
+  "out": "[1, 2, \"x\"]"
+ },
+ {
+  "name": "unicode",
+  "body": "return {'s':'caf\\u00e9 \\u2603','b':'back\\\\slash','tab':'a\\tb','ctl':'\\u0001'};",
+  "out": "{\"b\": \"back\\\\slash\", \"ctl\": \"\\x01\", \"s\": \"caf\u00e9 \u2603\", \"tab\": \"a\\tb\"}"
+ },
+ {
+  "name": "children_live",
+  "body": "var a=document.createElement('div');var ch=a.children;var b=document.createElement('b');a.appendChild(b);return {'n':ch.length,'n2':a.children.length};",
+  "out": "{\"n\": 0, \"n2\": 1}"
+ },
+ {
+  "name": "reparent",
+  "body": "var a=document.createElement('div');var c=document.createElement('p');var b=document.createElement('b');a.appendChild(b);c.appendChild(b);return {'a':a.children.length,'c':c.children.length};",
+  "out": "{\"a\": 0, \"c\": 1}"
+ },
+ {
+  "name": "removed_children",
+  "body": "var a=document.createElement('div');var b=document.createElement('b');a.appendChild(b);a.remove();return {'n':a.children.length,'p':b.parentNode===a};",
+  "out": "{\"n\": 1, \"p\": True}"
+ }
+]
