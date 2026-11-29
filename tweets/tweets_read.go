@@ -398,18 +398,24 @@ func GetCommunityNote(ctx context.Context, c *twitg0.Client, noteID string) (*Co
 	return newCommunityNote(c, data), nil
 }
 
-// GetRetweeters lists the users who retweeted the tweet.
+// GetRetweeters lists the users who retweeted the tweet; count defaults to 40.
 func (t *Tweet) GetRetweeters(ctx context.Context, count int, cursor string) (*twitg0.Result[*users.User], error) {
 	if t.client == nil {
 		return nil, twitg0.ErrDetached
 	}
+	if count <= 0 {
+		count = 40 // twifork: count=40
+	}
 	return GetRetweeters(ctx, t.client, t.ID, count, cursor)
 }
 
-// GetFavoriters lists the users who liked the tweet.
+// GetFavoriters lists the users who liked the tweet; count defaults to 40.
 func (t *Tweet) GetFavoriters(ctx context.Context, count int, cursor string) (*twitg0.Result[*users.User], error) {
 	if t.client == nil {
 		return nil, twitg0.ErrDetached
+	}
+	if count <= 0 {
+		count = 40 // twifork: count=40
 	}
 	return GetFavoriters(ctx, t.client, t.ID, count, cursor)
 }

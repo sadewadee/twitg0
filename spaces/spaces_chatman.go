@@ -2,7 +2,6 @@ package spaces
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -61,7 +60,7 @@ func (m *ChatmanAPI) post(ctx context.Context, endpoint string, payload core.Var
 	guest, chat := m.guestToken, m.chatToken
 	m.mu.Unlock()
 	if guest == "" {
-		return nil, fmt.Errorf("twitg0: chatman is not initialized; call Initialize first")
+		return nil, core.NewErr(ErrSpace, "chatman is not initialized; call Initialize first")
 	}
 	body := core.Merge(payload, core.Vars{"chat_token": nil})
 	if chat != "" {

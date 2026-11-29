@@ -106,19 +106,25 @@ func TestGetSpaceNotFound(t *testing.T) {
 	c, fx := fakex.NewClient(t)
 	ctx := context.Background()
 	s := New(c)
-	for _, body := range []string{`{"data":{}}`, `{"data":{"audioSpace":{}}}`, `{"data":{"audioSpace":null}}`, `"not an object"`} {
+	for _, body := range []string{`{"data":{}}`, `{"data":{"audioSpace":null}}`, `"not an object"`} {
 		fx.On("AudioSpaceById", body)
 		if sp, err := s.GetSpace(ctx, "nope"); !errors.Is(err, ErrSpace) || !strings.Contains(err.Error(), "not found: nope") {
 			t.Errorf("%s: want a not-found ErrSpace, got %v, %v", body, sp, err)
 		}
 	}
+	// Errors in a 200 body are not raised: the missing audioSpace decides.
 	fx.On("AudioSpaceById", `{"errors":[{"message":"Bad id","code":214}],"data":{}}`)
-	var apiErr *twitg0.APIError
-	if _, err := s.GetSpace(ctx, "nope"); !errors.As(err, &apiErr) || apiErr.Kind != ErrSpace || apiErr.Message != "Bad id" || apiErr.Code != 214 {
-		t.Errorf("want the body error, got %v", err)
+	if _, err := s.GetSpace(ctx, "nope"); !errors.Is(err, ErrSpace) || !strings.Contains(err.Error(), "not found: nope") {
+		t.Errorf("want the not-found ErrSpace, got %v", err)
 	}
-	if _, err := s.GetSpace(ctx, " / "); err == nil || errors.Is(err, ErrSpace) {
-		t.Errorf("want an argument error for an empty id, got %v", err)
+	// An empty audioSpace is an empty Space, as in twifork.
+	fx.On("AudioSpaceById", `{"data":{"audioSpace":{}}}`)
+	if sp, err := s.GetSpace(ctx, "nope"); err != nil || sp == nil || sp.ID != "" {
+		t.Errorf("want an empty Space, got %+v, %v", sp, err)
+	}
+	// The id is not checked: an empty one goes out as it is.
+	if _, err := s.GetSpace(ctx, " / "); err != nil {
+		t.Errorf("an empty id is sent as it is, got %v", err)
 	}
 }
 
@@ -132,7 +138,7 @@ func TestSpacesSearch(t *testing.T) {
 	s := New(c)
 	fx.On("AudioSpaceSearch", spacesTestSearch)
 
-	found, err := s.Search(ctx, "music", "", false)
+	found, err := s.Search(ctx, "music", &SearchOptions{IDsOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +163,7 @@ func TestSpacesSearch(t *testing.T) {
 		}
 		return 404, `{}`
 	})
-	found, err = s.Search(ctx, "music", SpaceSearchUpcoming, true)
+	found, err = s.Search(ctx, "music", &SearchOptions{Filter: SpaceSearchUpcoming})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +175,13 @@ func TestSpacesSearch(t *testing.T) {
 	}
 
 	fx.On("AudioSpaceSearch", `{"data":{"search_by_raw_query":null}}`)
-	if found, err = s.Search(ctx, "x", SpaceSearchTop, true); err != nil || len(found) != 0 {
+	if found, err = s.Search(ctx, "x", &SearchOptions{Filter: SpaceSearchTop}); err != nil || len(found) != 0 {
 		t.Fatalf("want no results, got %v, %v", found, err)
 	}
+	// A 200 answer without results is an empty list, errors or not.
 	fx.On("AudioSpaceSearch", `{"errors":[{"message":"boom"}]}`)
-	if _, err = s.Search(ctx, "x", SpaceSearchTop, true); !errors.Is(err, ErrSpace) {
-		t.Fatalf("want ErrSpace, got %v", err)
+	if found, err = s.Search(ctx, "x", &SearchOptions{Filter: SpaceSearchTop}); err != nil || len(found) != 0 {
+		t.Fatalf("want no results, got %v, %v", found, err)
 	}
 }
 
@@ -578,7 +585,7 @@ func TestSpacesJoin(t *testing.T) {
 	fx.On("audiospace/join", `{"session_uuid":"su1","can_auto_join":true}`)
 	fx.On("audiospace/request/submit", `{"session_uuid":"su2"}`)
 
-	joined, err := s.Join(ctx, sp, false, true)
+	joined, err := s.Join(ctx, sp, nil)
 	if err != nil || jsonx.Str(joined, "session_uuid") != "su1" {
 		t.Fatal(joined, err)
 	}
@@ -600,16 +607,16 @@ func TestSpacesJoin(t *testing.T) {
 
 	// When the exchange is refused the raw token is the best there is.
 	fx.OnStatus("/api/v2/accessChat", 403, `{}`)
-	if _, err = s.Join(ctx, sp, true, false); err != nil {
+	if _, err = s.Join(ctx, sp, &JoinOptions{AsAdmin: true, NoAutoJoin: true}); err != nil {
 		t.Fatal(err)
 	}
 	spacesSameJSON(t, "join", spacesNoNTP(t, fx.Last("audiospace/join").Body),
 		`{"broadcast_id":"1DXGydznBYWKM","join_as_admin":true,"should_auto_join":false,"chat_token":"RAWCHAT"}`)
 
-	if _, err = s.Join(ctx, &Space{MediaKey: "28_99"}, false, true); !errors.Is(err, ErrSpace) {
+	if _, err = s.Join(ctx, &Space{MediaKey: "28_99"}, nil); !errors.Is(err, ErrSpace) {
 		t.Fatalf("want ErrSpace for a Space without id, got %v", err)
 	}
-	if _, err = s.Join(ctx, nil, false, true); err == nil {
+	if _, err = s.Join(ctx, nil, nil); err == nil {
 		t.Fatal("a nil Space must be refused")
 	}
 }
