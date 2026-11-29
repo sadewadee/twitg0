@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. There is no password login (X retired it): auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or a guest `Client` from `NewGuest`.
+
+## Commands
+
+```bash
+go build ./...
+go vet ./...
+go test ./...                              # all packages, offline
+go test -run TestBookmark ./bookmarks      # single test in one package
+TWITG0_LIVE=1 go test -run TestLive -v .   # live tests against x.com (skipped otherwise)
+go run ./examples/impersonate              # compare default vs Chrome-TLS transport on this network
+```
+
+Syncing GraphQL query ids / feature flags (X rotates them) from the reference checkout described in the docstring of `tools/sync_upstream.py`:
+
+```bash
+python3 tools/sync_upstream.py /path/to/checkout
+gofmt -w internal/api && go test ./...
+```
+
+`internal/api/constants.go` and `internal/api/endpoints.go` are **generated — do not hand-edit**; `UPSTREAM` records the reference commit last synced. A newly synced endpoint or feature map still needs a Go caller written by hand.
+
+## Architecture
+
+One package per area, layered so nothing imports upward:
+
+- **`twitg0` (root)** — only the public `Client` (logged-in via `New`, guest via `NewGuest` + `Activate`), options, `Result[T]` and the error sentinels. `Result`, `APIError`, `Doer`, `Option` and the `Err*` vars are aliases of `internal/core`.
+- **Feature packages** — `tweets`, `users`, `timelines`, `search`, `media`, `geo`, `bookmarks`, `lists`, `communities`, `dm`, `notifications`, `trends`, `streaming`, `spaces`. Calls are plain functions `pkg.Func(ctx, c *twitg0.Client, ...)`. Import order: `media`, `geo`, `users` → `tweets` → everything else. Shared models live where they are defined (`users.User`, `tweets.Tweet`, `media.Media`, `geo.Place`), so a model only has methods for its own package's calls (`u.Follow`, `t.Favorite`); cross-package shortcuts would be import cycles. Each exposes `Parse`/`ParseV11` so other packages can build its models from raw JSON.
+- **`internal/core`** — `Session`: transport (`Doer`), host-scoped cookie store, guest token, delegation, proxy, rate-limit headers, `x-client-transaction-id`. Feature packages reach it with `core.From(c)`; the root registers that accessor in `init`, so the plumbing never shows on the public `Client`. Key methods:
+  - `Send` — raw HTTP, no API semantics. Cookies are attached **only** to x.com/twitter.com hosts (never CDNs); the `Doer` must not follow redirects or keep its own cookie jar.
+  - `Request` / `Get` / `Post` — API calls: transaction id, body decoding, error mapping.
+  - `GQLGet` / `GQLPost` — GraphQL; `Vars` are JSON-encoded into the query (GET) or body (POST); the POST `queryId` comes from the endpoint URL's second-to-last path segment. `Mutate` and `SearchTimeline` wrap the two shared patterns.
+  - `Ext(key, make)` — per-account state for feature packages (the `spaces` handle caches its Periscope login there); `SetCookies` / `ClearCookies` drop it along with the memoised user id and transaction keys.
+- **`internal/jsonx`** — `Decode` plus path helpers (`Str`, `Int`, `Map`, `Slice`, `FindFirst`, `LastCursor`, …). Responses are walked as `map[string]any` trees, not bound to structs; models keep the tree as `Raw`. `Decode` records each object's key order in a side table (weak-pointer keyed), so `FindAll`/`FindFirst` follow document order.
+- **`internal/api`** — generated endpoint URLs and feature maps.
+- **`transaction/`** — generates `x-client-transaction-id` from a per-session key in the x.com home page plus the signer chunk's animation data, fetched through the session's own transport. Changing cookies resets it; intermittent `ErrNotFound` usually means a stale key → `Client.RefreshTransaction()`.
+- **`impersonate/`** — optional `Doer` on `bogdanfinn/tls-client` mimicking Chrome's TLS ClientHello and HTTP/2 fingerprint, for Cloudflare 403s. Kept separate so the core only depends on `golang.org/x/net`.
+
+**Pagination**: list calls return `*twitg0.Result[T]` built with `core.NewResult(items, count, next, prev, fetch)`. Surplus items beyond `count` are buffered and served before the next fetch, so callers use `Next`/`All`, never the cursor directly. End of data is an empty page, not an empty cursor.
+
+**Errors**: `*APIError` with a `Kind` sentinel (`ErrUnauthorized`, `ErrTooManyRequests`, `ErrNotFound`, `ErrForbidden`, …) so callers use `errors.Is`; body errors are mapped by `core.ErrorFromBody` / `core.FatalBodyError`, status codes by `core.StatusKind`.
+
+## Testing conventions
+
+Unit tests never hit the network. `internal/fakex` is an in-memory x.com implementing `Doer` that also serves the transaction handshake pages:
+
+```go
+c, fx := fakex.NewClient(t)               // logged-in Client wired to a fake; fakex.NewGuestClient for guests
+fx.On("/Bookmarks?", `{"data":...}`)      // substring of "METHOD URL"; later registrations win
+fx.OnStatus(match, 429, body); fx.OnFunc(match, fn)
+call := fx.Last("/CreateBookmark")        // inspect Method/URL/Header/Body/Query of the request sent
+```
+
+Response builders used by several packages' tests (`fakex.UserJSON`, `fakex.TweetReadResultJSON`, `fakex.BlcTimeline`, …) live in `internal/fakex/fixtures.go`. Root tests are the external package `twitg0_test`, since `fakex` imports the root.
+
+Live tests (`live_test.go`) are gated on `TWITG0_LIVE=1`. Some endpoints are blocked by Cloudflare from certain networks (e.g. `UserByRestId` → `ErrForbidden`); live tests log rather than fail on that.
+
+## Gitignored
+
+`cookies.json`, `.env` — real credentials live there; never commit them.

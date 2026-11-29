@@ -7,7 +7,7 @@ import (
 )
 
 // cubic evaluates a CSS cubic-bezier easing curve, the way the x.com loading
-// animation does. Ported from TweeterPy via twikit.
+// animation does.
 type cubic []float64
 
 func (c cubic) value(t float64) float64 {
@@ -69,7 +69,7 @@ func round2(x float64) float64 {
 	return v
 }
 
-// floatToHex is a literal port of the JS-derived helper: integer part in
+// floatToHex mirrors the web app's helper: integer part in
 // upper-case hex, then '.', then the fractional hex digits.
 func floatToHex(x float64) string {
 	var sb []string
