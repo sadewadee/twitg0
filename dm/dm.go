@@ -377,13 +377,12 @@ func Send(ctx context.Context, c *twitg0.Client, userID, text string, opts *Send
 }
 
 func dmReaction(ctx context.Context, c *twitg0.Client, endpoint, messageID, conversationID, emoji string) error {
-	_, _, err := core.From(c).GQLPost(ctx, endpoint, core.Vars{
+	return core.From(c).Mutate(ctx, endpoint, core.Vars{
 		"messageId":      messageID,
 		"conversationId": conversationID,
 		"reactionTypes":  []string{"Emoji"},
 		"emojiReactions": []string{emoji},
-	}, nil, nil)
-	return err
+	}, nil)
 }
 
 // AddReaction adds an emoji reaction to a message. conversationID
@@ -405,8 +404,7 @@ func RemoveReaction(ctx context.Context, c *twitg0.Client, messageID, conversati
 
 // Delete deletes a direct message.
 func Delete(ctx context.Context, c *twitg0.Client, messageID string) error {
-	_, _, err := core.From(c).GQLPost(ctx, api.GQLDmMessageDeleteMutation, core.Vars{"messageId": messageID}, nil, nil)
-	return err
+	return core.From(c).Mutate(ctx, api.GQLDmMessageDeleteMutation, core.Vars{"messageId": messageID}, nil)
 }
 
 // GetHistory fetches the messages exchanged with a user, newest first.

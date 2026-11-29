@@ -403,10 +403,7 @@ func (t *Tweet) GetRetweeters(ctx context.Context, count int, cursor string) (*t
 	if t.client == nil {
 		return nil, twitg0.ErrDetached
 	}
-	if count <= 0 {
-		count = 40 // twifork: count=40
-	}
-	return GetRetweeters(ctx, t.client, t.ID, count, cursor)
+	return GetRetweeters(ctx, t.client, t.ID, core.CountOr(count, 40), cursor)
 }
 
 // GetFavoriters lists the users who liked the tweet; count defaults to 40.
@@ -414,10 +411,7 @@ func (t *Tweet) GetFavoriters(ctx context.Context, count int, cursor string) (*t
 	if t.client == nil {
 		return nil, twitg0.ErrDetached
 	}
-	if count <= 0 {
-		count = 40 // twifork: count=40
-	}
-	return GetFavoriters(ctx, t.client, t.ID, count, cursor)
+	return GetFavoriters(ctx, t.client, t.ID, core.CountOr(count, 40), cursor)
 }
 
 // GetSimilar returns tweets similar to this one (X Premium only).

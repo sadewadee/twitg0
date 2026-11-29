@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/sadewadee/twitg0"
+	"github.com/sadewadee/twitg0/internal/core"
 )
 
 // Shortcuts on User for the calls in this package that take a user id.
@@ -53,10 +54,7 @@ func (u *User) userList(ctx context.Context, count int, do func(context.Context,
 	if err != nil {
 		return nil, err
 	}
-	if count <= 0 {
-		count = userListCount
-	}
-	return do(ctx, c, u.ID, count, "")
+	return do(ctx, c, u.ID, core.CountOr(count, userListCount), "")
 }
 
 // GetFollowers returns the user's followers; count defaults to 20.

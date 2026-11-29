@@ -205,9 +205,8 @@ func GetGroup(ctx context.Context, c *twitg0.Client, groupID string) (*Group, er
 // is.
 func AddGroupMembers(ctx context.Context, c *twitg0.Client, groupID string, userIDs []string) error {
 	// A nil slice would be sent as null.
-	_, _, err := core.From(c).GQLPost(ctx, api.GQLAddParticipantsMutation,
-		core.Vars{"addedParticipants": append([]string{}, userIDs...), "conversationId": groupID}, nil, nil)
-	return err
+	return core.From(c).Mutate(ctx, api.GQLAddParticipantsMutation,
+		core.Vars{"addedParticipants": append([]string{}, userIDs...), "conversationId": groupID}, nil)
 }
 
 // ChangeGroupName renames a group.

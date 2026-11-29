@@ -1262,8 +1262,7 @@ func (s *Spaces) LowerHand(ctx context.Context, spaceID, sessionUUID string) err
 // mutate posts a GraphQL mutation. As in twifork, only the HTTP status
 // decides: a 200 answer whose body carries `errors` is a success.
 func (s *Spaces) mutate(ctx context.Context, endpoint string, variables core.Vars) error {
-	_, _, err := core.From(s.c).GQLPost(ctx, endpoint, variables, nil, nil)
-	return err
+	return core.From(s.c).Mutate(ctx, endpoint, variables, nil)
 }
 
 // AddSharing shares a tweet into a Space. The id of the sharing shows up in

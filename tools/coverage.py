@@ -274,7 +274,7 @@ MAP = {
         'dm_typing': 'streaming.TopicDMTyping',
     },
     'spaces.py:Spaces': {
-        'get_space_by_url': 'spaces.Spaces.GetSpace', 'aclose': 'spaces.Spaces.Close',
+        'get_space_by_url': 'spaces.Spaces.GetSpaceByURL', 'aclose': 'spaces.Spaces.Close',
         'speak': 'spaces/voice.Speak', 'host': 'spaces/voice.Host', 'listen': 'spaces/voice.Listen',
     },
     'spaces.py:SpaceVoiceSession': {
