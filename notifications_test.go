@@ -1,0 +1,123 @@
+package twitg0
+
+import (
+	"context"
+	"testing"
+)
+
+const notificationsAllJSON = `{"globalObjects":{
+ "users":{
+  "100":{"id":100,"id_str":"100","name":"Alice","screen_name":"alice"},
+  "200":{"id":200,"id_str":"200","name":"Me","screen_name":"me"}},
+ "tweets":{
+  "1900000000000000001":{"id_str":"1900000000000000001","user_id_str":"200","full_text":"my tweet","favorite_count":4,
+    "entities":{"hashtags":[{"text":"go"}]}}},
+ "notifications":{
+  "OLD":{"id":"OLD","timestampMs":"1700000000000","icon":{"id":"person_icon"},
+    "message":{"text":"Alice followed you","entities":[]},
+    "template":{"aggregateUserActionsV1":{"targetObjects":[],"fromUsers":[{"user":{"id":"100"}}]}}},
+  "NEW":{"id":"NEW","timestampMs":"1700000009999","icon":{"id":"heart_icon"},
+    "message":{"text":"Alice liked your post"},
+    "template":{"aggregateUserActionsV1":{"targetObjects":[{"tweet":{"id":"1900000000000000001"}}],"fromUsers":[{"user":{"id":"100"}},{"user":{"id":"200"}}]}}},
+  "ODD":{"id":"ODD","timestampMs":"1700000005000","icon":{"id":"bird_icon"},
+    "message":{"text":"There was a login to your account"},
+    "template":{"genericV1":{}}}}},
+ "timeline":{"id":"AAAA","instructions":[
+  {"clearCache":{}},
+  {"addEntries":{"entries":[
+   {"entryId":"cursor-top-1","sortIndex":"9","content":{"operation":{"cursor":{"value":"TOPCUR","cursorType":"Top"}}}},
+   {"entryId":"notification-NEW","sortIndex":"8","content":{"item":{"content":{"notification":{"id":"NEW"}}}}},
+   {"entryId":"notification-OLD","sortIndex":"7","content":{"item":{"content":{"notification":{"id":"OLD"}}}}},
+   {"entryId":"cursor-bottom-1","sortIndex":"0","content":{"operation":{"cursor":{"value":"BOTTOMCUR","cursorType":"Bottom"}}}}
+  ]}}]}}`
+
+func TestGetNotifications(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	fx.on("notifications/all.json", notificationsAllJSON)
+
+	page, err := c.GetNotifications(ctx, NotificationsAll, 2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Len() != 2 || page.NextCursor != "BOTTOMCUR" {
+		t.Fatalf("bad page: %+v", page)
+	}
+	if q := fx.last("notifications/all.json").Query; q["count"] != "2" || q["cursor"] != "" {
+		t.Errorf("query = %v", q)
+	}
+
+	// Newest first, whatever order the map came in.
+	n := page.Items[0]
+	if n.ID != "NEW" || n.TimestampMs != 1700000009999 || n.Message != "Alice liked your post" || getStr(n.Icon, "id") != "heart_icon" ||
+		n.Time().UnixMilli() != 1700000009999 || n.String() != `<Notification id="NEW">` {
+		t.Errorf("bad notification: %+v", n)
+	}
+	if n.FromUser == nil || n.FromUser.ScreenName != "alice" {
+		t.Errorf("bad from user: %+v", n.FromUser)
+	}
+	if n.Tweet == nil || n.Tweet.ID != "1900000000000000001" || n.Tweet.Text != "my tweet" || n.Tweet.FavoriteCount != 4 ||
+		len(n.Tweet.Hashtags) != 1 || n.Tweet.User == nil || n.Tweet.User.ScreenName != "me" {
+		t.Errorf("bad tweet: %+v", n.Tweet)
+	}
+	// A notification of another template has neither tweet nor user.
+	if odd := page.Items[1]; odd.ID != "ODD" || odd.Tweet != nil || odd.FromUser != nil {
+		t.Errorf("bad notification: %+v", odd)
+	}
+
+	// The surplus comes out of the buffer, the page after it off the cursor.
+	rest, err := page.Next(ctx)
+	if err != nil || rest.Len() != 1 || rest.Items[0].ID != "OLD" || rest.Items[0].Tweet != nil ||
+		rest.Items[0].FromUser.ID != "100" || fx.count("notifications/all.json") != 1 {
+		t.Fatalf("bad buffered page: %+v, %v", rest, err)
+	}
+	if _, err = rest.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if q := fx.last("notifications/all.json").Query; q["cursor"] != "BOTTOMCUR" || q["count"] != "2" {
+		t.Errorf("next query = %v", q)
+	}
+}
+
+func TestGetNotificationsMentions(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	// No `notifications` key: the mentions are the tweet-* entries. Tweet
+	// 1900000000000000002 is context only and must not be reported.
+	fx.on("notifications/mentions.json", `{"globalObjects":{
+	 "users":{"100":{"id_str":"100","screen_name":"alice"}},
+	 "tweets":{
+	  "1900000000000000001":{"id_str":"1900000000000000001","user_id_str":"100","full_text":"@me hello"},
+	  "1900000000000000002":{"id_str":"1900000000000000002","user_id_str":"100","full_text":"context"}}},
+	 "timeline":{"instructions":[{"addEntries":{"entries":[
+	  {"entryId":"tweet-1900000000000000001","content":{"item":{"content":{"tweet":{"id":"1900000000000000001"}}}}},
+	  {"entryId":"tweet-1900000000000000001","content":{}},
+	  {"entryId":"tweet-404","content":{}},
+	  {"entryId":"cursor-bottom-5","content":{"operation":{"cursor":{"value":"MB"}}}}]}}]}}`)
+
+	page, err := c.GetNotifications(ctx, "mentions", 40, "CUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Len() != 1 || page.NextCursor != "MB" {
+		t.Fatalf("bad page: %+v", page)
+	}
+	n := page.Items[0]
+	// (1900000000000000001 >> 22) + 1288834974657
+	if n.ID != "1900000000000000001" || n.TimestampMs != 1741830274949 || n.Message != "" || n.Icon == nil ||
+		n.Tweet == nil || n.Tweet.Text != "@me hello" || n.FromUser == nil || n.FromUser.ScreenName != "alice" {
+		t.Errorf("bad mention: %+v", n)
+	}
+	if q := fx.last("notifications/mentions.json").Query; q["cursor"] != "CUR" || q["count"] != "40" {
+		t.Errorf("query = %v", q)
+	}
+
+	// Other tabs do not fall back to tweets, and survive an empty body.
+	fx.on("notifications/verified.json", `{"globalObjects":{"tweets":{}},"timeline":{"instructions":[]}}`)
+	if page, err = c.GetNotifications(ctx, NotificationsVerified, 40, ""); err != nil || page.Len() != 0 || page.NextCursor != "" {
+		t.Fatalf("%+v, %v", page, err)
+	}
+	if _, err = c.GetNotifications(ctx, "Everything", 40, ""); err == nil {
+		t.Error("want an error for an unknown type")
+	}
+}
