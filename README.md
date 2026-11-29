@@ -214,10 +214,9 @@ err = u.Follow(ctx) // objects keep the client they were fetched with
 | `trends`, `geo`, `notifications` | `trends.Get`, `trends.GetPlaceTrends`, `geo.Search`, `notifications.Get` |
 | `streaming` | `Open` — live tweet engagement and DM events |
 | `spaces` | lookup, search, HLS stream URL, chat (history, live listen and send over WebSocket), create / schedule / end, moderation |
+| `spaces/voice` | WebRTC audio in a Space (pion/webrtc): `Speak`, `Host`, `Listen` |
 | `captcha` | unlock a locked account by solving its captcha (`Capsolver` built in); `captcha.Use` makes it automatic |
 | `impersonate` | a Chrome-like transport for Cloudflare 403s |
-
-Not supported yet: the WebRTC audio of Spaces (speaking and listening in a room).
 
 ## Protect your account
 

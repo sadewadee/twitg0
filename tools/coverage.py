@@ -208,6 +208,8 @@ CLASSES = {
     'spaces.py:ChatmanApi': 'spaces.ChatmanAPI',
     'spaces.py:SpaceState': 'spaces.SpaceState',
     'spaces.py:SpaceRole': 'spaces.SpaceRole',
+    'spaces.py:JanusClient': 'spaces/voice.JanusClient',
+    'spaces.py:SpaceVoiceSession': 'spaces/voice.Session',
     'utils.py:Result': 'twitg0.Result',
     'utils.py:SearchOptions': 'search.Options',
     'utils.py:Flow': 'login.Flow',
@@ -271,12 +273,20 @@ MAP = {
         'dm_update': 'streaming.TopicDMUpdate',
         'dm_typing': 'streaming.TopicDMTyping',
     },
-    'spaces.py:Spaces': {'get_space_by_url': 'spaces.Spaces.GetSpace', 'aclose': 'spaces.Spaces.Close'},
+    'spaces.py:Spaces': {
+        'get_space_by_url': 'spaces.Spaces.GetSpace', 'aclose': 'spaces.Spaces.Close',
+        'speak': 'spaces/voice.Speak', 'host': 'spaces/voice.Host', 'listen': 'spaces/voice.Listen',
+    },
+    'spaces.py:SpaceVoiceSession': {
+        'periscope_user_id': 'spaces/voice.SessionOptions.PeriscopeUserID', 'room_id': 'spaces/voice.SessionOptions.RoomID',
+        'stream_name': 'spaces/voice.SessionOptions.StreamName', 'session_uuid': 'spaces/voice.SessionOptions.SessionUUID',
+        'display': 'spaces/voice.SessionOptions.Display', 'on_audio_track': 'spaces/voice.SessionOptions.OnAudioTrack',
+    },
+    'spaces.py:JanusClient': {'janus_url': 'spaces/voice.JanusClient.JanusURL'},
     'utils.py:Result': {'next': 'twitg0.Result.Next', 'previous': 'twitg0.Result.Previous'},
 }
 
 # Deliberately not ported, with the reason.
-WEBRTC = 'the WebRTC side of Spaces (speaking, listening) is not supported'
 
 # Present in Go but deliberately not public: the plumbing lives in
 # internal/core (and internal/api); feature packages use it, callers do not.
@@ -320,12 +330,8 @@ INTERNAL_CLASSES = {
     'x_client_transaction/cubic_curve.py:Cubic': 'transaction.cubic',
 }
 EXCLUDED = {
-    'spaces.py:Spaces': {'speak': WEBRTC, 'host': WEBRTC, 'listen': WEBRTC},
 }
-EXCLUDED_CLASSES = {
-    'spaces.py:JanusClient': WEBRTC,
-    'spaces.py:SpaceVoiceSession': WEBRTC,
-}
+EXCLUDED_CLASSES = {}
 
 # Module-level functions -> Go function. An exported target must exist; an
 # internal one (lower-case name) must be defined in that package's sources.
