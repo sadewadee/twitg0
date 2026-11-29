@@ -169,6 +169,14 @@ func (s *Session) Ext(key any, make func() any) any {
 	return v
 }
 
+// SetUserID records the id of the authenticated account, e.g. after a
+// login flow told it, so UserID does not have to ask X.
+func (s *Session) SetUserID(id string) {
+	s.mu.Lock()
+	s.userID = id
+	s.mu.Unlock()
+}
+
 // UserID returns the id of the authenticated account.
 func (s *Session) UserID(ctx context.Context) (string, error) {
 	s.mu.Lock()

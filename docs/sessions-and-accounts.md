@@ -2,7 +2,7 @@
 
 ## Logging in with cookies
 
-X retired the password login for clients that do not run its in-page JavaScript, so twitg0 has no `Login`. Log in once in a browser and export two cookies of `x.com`:
+X retired the password login for clients that do not run its in-page JavaScript. The `login` package still drives the old onboarding flow (identifier, password, email/SMS codes through a callback, TOTP two-factor, the JavaScript instrumentation step), but X answers it with code 366 today, so `login.Login` ends in `ErrLoginRetired`. Log in once in a browser and export two cookies of `x.com`:
 
 - `auth_token` — the session itself;
 - `ct0` — the CSRF token X checks on every call.

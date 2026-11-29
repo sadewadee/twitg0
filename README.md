@@ -78,7 +78,7 @@ Releases follow [semantic versioning](https://semver.org). While the major versi
 
 ## Log in with cookies
 
-X retired the password login flow for plain HTTP clients (it now needs a token produced by obfuscated in-page JavaScript), so there is no `Login`. Log in once in a browser, export the cookies, reuse them:
+X retired the password login flow for plain HTTP clients (it now needs a token produced by obfuscated in-page JavaScript). The `login` package still drives the old flow — identifier, password, email/SMS codes, TOTP — but X answers it with code 366, so it ends in `ErrLoginRetired`. Log in once in a browser, export the cookies, reuse them:
 
 ```go
 client.SetCookies(map[string]string{"auth_token": "...", "ct0": "..."})
@@ -216,7 +216,7 @@ err = u.Follow(ctx) // objects keep the client they were fetched with
 | `spaces` | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
 | `impersonate` | a Chrome-like transport for Cloudflare 403s |
 
-Not supported: password login (X retired it), the captcha-solver account unlock, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
+Not supported yet: the captcha-solver account unlock, and the WebRTC side of Spaces (speaking and listening in a room, sending live chat over WebSocket).
 
 ## Protect your account
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. There is no password login (X retired it): auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or a guest `Client` from `NewGuest`.
+`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. Auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or a guest `Client` from `NewGuest`. The `login` package ports the onboarding login flow 1:1 (goja runs the ui_metrics script; kept in its own package for that dependency), but X answers it with code 366, so it ends in `ErrLoginRetired`.
 
 ## Commands
 
