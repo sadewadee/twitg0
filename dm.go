@@ -12,16 +12,23 @@ import (
 	"time"
 )
 
-// Message is a direct message, in a one-to-one conversation or in a group.
+// SendDMOptions are the optional parts of a direct message. A nil pointer
+// sends a plain text message.
+type SendDMOptions struct {
+	// MediaID attaches an uploaded media, see Client.UploadMedia.
+	MediaID string
+	// ReplyTo is the id of the message being answered.
+	ReplyTo string
+}
+
+// Message is a direct message in a one-to-one conversation. Messages sent
+// to a group are GroupMessage values.
 type Message struct {
 	ID          string
 	Time        string // unix time in milliseconds, as X sends it; see SentAt
 	Text        string
 	SenderID    string
-	RecipientID string // "" for a group message
-	// GroupID is the conversation id of the group the message was sent to,
-	// "" for a one-to-one message.
-	GroupID string
+	RecipientID string // "" when X did not say, and for a group message
 	// Attachment is the attachment object keyed by kind (photo, video,
 	// animated_gif, card, tweet), nil when there is none.
 	Attachment map[string]any
@@ -33,6 +40,10 @@ type Message struct {
 	Raw map[string]any `json:"-"`
 
 	client *Client
+	// groupID is set on the Message inside a GroupMessage, so that a group
+	// message handed out as a plain Message (Conversation.GetHistory) still
+	// replies and reacts in its group.
+	groupID string
 }
 
 func newMessage(c *Client, data map[string]any, senderID, recipientID string) *Message {
@@ -82,13 +93,16 @@ func (m *Message) String() string { return `<Message id="` + m.ID + `">` }
 // without the session cookies it answers 302 and no bytes, and without the
 // bearer headers the redirect target answers 404. So the request carries
 // both and follows the redirect.
+//
+// As in twifork the HTTP status is not looked at: when X refuses the
+// download, what comes back is the body of that refusal.
 func (m *Message) DownloadAttachment(ctx context.Context) ([]byte, error) {
 	u := m.AttachmentURL()
 	if u == "" {
 		return nil, errors.New("twitg0: this message has no attachment")
 	}
 	if m.client == nil {
-		return nil, errors.New("twitg0: this object is not attached to a client")
+		return nil, errDetached
 	}
 	h := m.client.headers()
 	h.Del("Content-Type")
@@ -96,14 +110,14 @@ func (m *Message) DownloadAttachment(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= 400 {
-		return nil, &APIError{Kind: statusKind(resp.StatusCode), StatusCode: resp.StatusCode, Message: "attachment unavailable at " + u, Header: resp.Header}
-	}
 	return resp.Body, nil
 }
 
 // partnerID is the other side of a one-to-one message, next to our own id.
 func (m *Message) partnerID(ctx context.Context) (partner, me string, err error) {
+	if m.client == nil {
+		return "", "", errDetached
+	}
 	if me, err = m.client.UserID(ctx); err != nil {
 		return "", "", err
 	}
@@ -112,15 +126,18 @@ func (m *Message) partnerID(ctx context.Context) (partner, me string, err error)
 		partner = m.RecipientID
 	}
 	if partner == "" {
+		// twifork addresses the conversation "None-<your id>" here, which
+		// X can only refuse.
 		return "", "", errors.New("twitg0: the message does not say who the other participant is")
 	}
 	return partner, me, nil
 }
 
-// conversationID is the id reactions address the message's conversation by.
+// conversationID is the id reactions address the message's conversation by:
+// "partnerID-yourID", or the group id.
 func (m *Message) conversationID(ctx context.Context) (string, error) {
-	if m.GroupID != "" {
-		return m.GroupID, nil
+	if m.groupID != "" {
+		return m.groupID, nil
 	}
 	partner, me, err := m.partnerID(ctx)
 	if err != nil {
@@ -130,20 +147,31 @@ func (m *Message) conversationID(ctx context.Context) (string, error) {
 }
 
 // Reply answers the message in its conversation. mediaID is optional, see
-// SendDM.
+// SendDMOptions.
 func (m *Message) Reply(ctx context.Context, text, mediaID string) (*Message, error) {
-	if m.GroupID != "" {
-		return m.client.SendDMToGroup(ctx, m.GroupID, text, mediaID, m.ID)
+	opts := &SendDMOptions{MediaID: mediaID, ReplyTo: m.ID}
+	if m.groupID != "" {
+		if m.client == nil {
+			return nil, errDetached
+		}
+		sent, err := m.client.SendDMToGroup(ctx, m.groupID, text, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &sent.Message, nil
 	}
 	partner, _, err := m.partnerID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return m.client.SendDM(ctx, partner, text, mediaID, m.ID)
+	return m.client.SendDM(ctx, partner, text, opts)
 }
 
 // AddReaction reacts to the message with an emoji.
 func (m *Message) AddReaction(ctx context.Context, emoji string) error {
+	if m.client == nil {
+		return errDetached
+	}
 	id, err := m.conversationID(ctx)
 	if err != nil {
 		return err
@@ -153,6 +181,9 @@ func (m *Message) AddReaction(ctx context.Context, emoji string) error {
 
 // RemoveReaction removes an emoji reaction from the message.
 func (m *Message) RemoveReaction(ctx context.Context, emoji string) error {
+	if m.client == nil {
+		return errDetached
+	}
 	id, err := m.conversationID(ctx)
 	if err != nil {
 		return err
@@ -162,6 +193,9 @@ func (m *Message) RemoveReaction(ctx context.Context, emoji string) error {
 
 // Delete deletes the message.
 func (m *Message) Delete(ctx context.Context) error {
+	if m.client == nil {
+		return errDetached
+	}
 	return m.client.DeleteDM(ctx, m.ID)
 }
 
@@ -229,17 +263,36 @@ func (cv *Conversation) String() string { return `<Conversation id="` + cv.ID + 
 
 // GetHistory fetches the messages of the conversation; maxID, when not "",
 // asks for messages older than that id.
+//
+// twifork returns GroupMessage objects for a group conversation, which are
+// Messages there too. Here every item is a *Message; the ones of a group
+// still reply and react in the group. Client.GetGroupDMHistory with ID
+// returns the GroupMessage values themselves.
 func (cv *Conversation) GetHistory(ctx context.Context, maxID string) (*Result[*Message], error) {
+	if cv.client == nil {
+		return nil, errDetached
+	}
 	// GetDMHistory takes the partner's user id and assembles the
 	// conversation id itself, so it must not be handed ID; route by type.
-	if cv.IsGroup {
-		return cv.client.GetGroupDMHistory(ctx, cv.ID, maxID)
+	if !cv.IsGroup {
+		return cv.client.GetDMHistory(ctx, cv.PartnerID, maxID)
 	}
-	return cv.client.GetDMHistory(ctx, cv.PartnerID, maxID)
+	data, last, err := cv.client.dmMessages(ctx, cv.ID, maxID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]*Message, len(data))
+	for i, d := range data {
+		messages[i] = &newGroupMessage(cv.client, d, getStr(d, "sender_id"), cv.ID).Message
+	}
+	return dmPage(messages, last, cv.GetHistory), nil
 }
 
 // Delete removes the conversation from the inbox, see DeleteDMConversation.
 func (cv *Conversation) Delete(ctx context.Context) error {
+	if cv.client == nil {
+		return errDetached
+	}
 	return cv.client.DeleteDMConversation(ctx, cv.ID)
 }
 
@@ -261,15 +314,21 @@ func (c *Client) dmNew(ctx context.Context, text, mediaID string, extra vars) (a
 
 // dmSend sends a message into an existing conversation and returns the
 // message_data of the message X created.
-func (c *Client) dmSend(ctx context.Context, conversationID, text, mediaID, replyTo string) (map[string]any, error) {
-	extra := vars{"conversation_id": conversationID, "recipient_ids": false}
-	if replyTo != "" {
-		extra["reply_to_dm_id"] = replyTo
+func (c *Client) dmSend(ctx context.Context, conversationID, text string, opts *SendDMOptions) (map[string]any, error) {
+	if opts == nil {
+		opts = &SendDMOptions{}
 	}
-	resp, err := c.dmNew(ctx, text, mediaID, extra)
+	extra := vars{"conversation_id": conversationID, "recipient_ids": false}
+	if opts.ReplyTo != "" {
+		extra["reply_to_dm_id"] = opts.ReplyTo
+	}
+	resp, err := c.dmNew(ctx, text, opts.MediaID, extra)
 	if err != nil {
 		return nil, err
 	}
+	// The message sits in the entries. The search below is the last resort
+	// for a shape X has not sent yet: it visits sibling keys in sorted
+	// order, not in the document's, so it must not decide between two.
 	for _, e := range getSlice(resp, "entries") {
 		if data := getMap(e, "message", "message_data"); data != nil {
 			return data, nil
@@ -293,66 +352,68 @@ func (c *Client) dmConversation(ctx context.Context, conversationID, maxID strin
 	return resp, err
 }
 
-// dmHistory reads the messages of a conversation page. The page is paged by
-// max_id, which is the id of its oldest message.
-func (c *Client) dmHistory(ctx context.Context, conversationID, groupID, maxID string, fetch pageFunc[*Message]) (*Result[*Message], error) {
+// dmMessages reads the message_data of every message on one page of a
+// conversation, and the id of the last (oldest) one: the max_id the next
+// page is asked for by.
+func (c *Client) dmMessages(ctx context.Context, conversationID, maxID string) (data []map[string]any, last string, err error) {
 	resp, err := c.dmConversation(ctx, conversationID, maxID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var messages []*Message
 	for _, e := range getSlice(resp, "conversation_timeline", "entries") {
 		// A conversation timeline also carries non-message entries such as
 		// trust_conversation, which have no `message` key at all.
-		data := getMap(e, "message", "message_data")
-		if data == nil {
-			continue
+		if d := getMap(e, "message", "message_data"); d != nil {
+			data = append(data, d)
+			last = getStr(d, "id")
 		}
-		m := newMessage(c, data, getStr(data, "sender_id"), getStr(data, "recipient_id"))
-		m.GroupID = groupID
-		messages = append(messages, m)
 	}
-	if len(messages) == 0 {
-		return emptyResult[*Message](), nil
-	}
-	return newResult(messages, 0, messages[len(messages)-1].ID, "", fetch), nil
+	return data, last, nil
 }
 
-// SendDM sends a direct message to a user. mediaID (from the media upload)
-// and replyTo (the id of the message being answered) are optional: pass ""
-// for none.
-func (c *Client) SendDM(ctx context.Context, userID, text, mediaID, replyTo string) (*Message, error) {
+// dmPage wraps one page of messages; an empty page ends the walk.
+func dmPage[T any](messages []T, last string, fetch pageFunc[T]) *Result[T] {
+	if len(messages) == 0 {
+		return emptyResult[T]()
+	}
+	return newResult(messages, 0, last, "", fetch)
+}
+
+// SendDM sends a direct message to a user. opts may be nil.
+func (c *Client) SendDM(ctx context.Context, userID, text string, opts *SendDMOptions) (*Message, error) {
 	me, err := c.UserID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	data, err := c.dmSend(ctx, userID+"-"+me, text, mediaID, replyTo)
+	data, err := c.dmSend(ctx, userID+"-"+me, text, opts)
 	if err != nil {
 		return nil, err
 	}
 	// When X leaves the ids out, they are the ones this call was made with.
-	// Reading them off the order of the `users` object instead is not
-	// reliable - a flipped pair makes Reply answer yourself.
+	// twifork reads them off the order of the `users` object instead, which
+	// X does not guarantee (and a Go map does not keep): a flipped pair
+	// makes Reply answer yourself.
 	return newMessage(c, data,
 		firstNonEmpty(getStr(data, "sender_id"), me),
 		firstNonEmpty(getStr(data, "recipient_id"), userID)), nil
 }
 
 func (c *Client) dmReaction(ctx context.Context, endpoint, messageID, conversationID, emoji string) error {
-	resp, _, err := c.gqlPost(ctx, endpoint, vars{
+	_, _, err := c.gqlPost(ctx, endpoint, vars{
 		"messageId":      messageID,
 		"conversationId": conversationID,
 		"reactionTypes":  []string{"Emoji"},
 		"emojiReactions": []string{emoji},
 	}, nil, nil)
-	if err != nil {
-		return err
-	}
-	return fatalBodyError(resp, "", "")
+	return err
 }
 
 // AddReactionToMessage adds an emoji reaction to a message. conversationID
 // is the group id, or "partnerID-yourID" for a one-to-one conversation.
+//
+// Like the other DM mutations it succeeds on any 2xx answer, also one whose
+// body carries `errors` (reacting twice, for instance): twifork hands that
+// response back unread.
 func (c *Client) AddReactionToMessage(ctx context.Context, messageID, conversationID, emoji string) error {
 	return c.dmReaction(ctx, gqlUserDmReactionMutationAddMutation, messageID, conversationID, emoji)
 }
@@ -366,11 +427,8 @@ func (c *Client) RemoveReactionFromMessage(ctx context.Context, messageID, conve
 
 // DeleteDM deletes a direct message.
 func (c *Client) DeleteDM(ctx context.Context, messageID string) error {
-	resp, _, err := c.gqlPost(ctx, gqlDmMessageDeleteMutation, vars{"messageId": messageID}, nil, nil)
-	if err != nil {
-		return err
-	}
-	return fatalBodyError(resp, "", "")
+	_, _, err := c.gqlPost(ctx, gqlDmMessageDeleteMutation, vars{"messageId": messageID}, nil, nil)
+	return err
 }
 
 // GetDMHistory fetches the messages exchanged with a user, newest first.
@@ -381,9 +439,17 @@ func (c *Client) GetDMHistory(ctx context.Context, userID, maxID string) (*Resul
 	if err != nil {
 		return nil, err
 	}
-	return c.dmHistory(ctx, userID+"-"+me, "", maxID, func(ctx context.Context, cur string) (*Result[*Message], error) {
+	data, last, err := c.dmMessages(ctx, userID+"-"+me, maxID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]*Message, len(data))
+	for i, d := range data {
+		messages[i] = newMessage(c, d, getStr(d, "sender_id"), getStr(d, "recipient_id"))
+	}
+	return dmPage(messages, last, func(ctx context.Context, cur string) (*Result[*Message], error) {
 		return c.GetDMHistory(ctx, userID, cur)
-	})
+	}), nil
 }
 
 // dmRecency is the value X orders the inbox by. Ordering by
@@ -424,13 +490,17 @@ func (c *Client) GetDMInbox(ctx context.Context, cursor string) (*Result[*Conver
 	if err != nil {
 		return nil, err
 	}
-	// inbox_timeline is how the web app's paging endpoint names its
-	// envelope, with status and min_entry_id directly inside it.
-	var state map[string]any
-	for _, key := range []string{"inbox_initial_state", "user_events", "inbox_timeline"} {
-		if state = getMap(resp, key); len(state) > 0 {
-			break
-		}
+	state := getMap(resp, "inbox_initial_state")
+	if len(state) == 0 {
+		state = getMap(resp, "user_events")
+	}
+	// twifork stops at those two envelopes. The paging endpoint answers
+	// with a third, inbox_timeline, which holds status and min_entry_id
+	// directly; without it every page after the first comes back empty.
+	paged := false
+	if len(state) == 0 {
+		state = getMap(resp, "inbox_timeline")
+		paged = len(state) > 0
 	}
 
 	me, err := c.UserID(ctx)
@@ -458,10 +528,10 @@ func (c *Client) GetDMInbox(ctx context.Context, cursor string) (*Result[*Conver
 	trusted := getMap(timelines, "trusted")
 	var atEnd bool
 	switch {
+	case paged:
+		atEnd = getStr(state, "status") == "AT_END"
 	case len(trusted) > 0:
 		atEnd = getStr(trusted, "status") == "AT_END"
-	case has(state, "status"):
-		atEnd = getStr(state, "status") == "AT_END"
 	default:
 		atEnd = len(timelines) == 0
 	}
