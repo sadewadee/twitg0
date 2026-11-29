@@ -35,9 +35,10 @@ func newBookmarkFolder(c *twitg0.Client, data map[string]any) *BookmarkFolder {
 
 func (f *BookmarkFolder) String() string { return `<BookmarkFolder id="` + f.ID + `">` }
 
-// GetTweets retrieves the tweets bookmarked into the folder.
-func (f *BookmarkFolder) GetTweets(ctx context.Context, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	return Get(ctx, f.client, count, cursor, f.ID)
+// GetTweets retrieves the tweets bookmarked into the folder, 20 per page
+// like twifork, which offers no count here.
+func (f *BookmarkFolder) GetTweets(ctx context.Context, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	return Get(ctx, f.client, f.ID, 20, cursor)
 }
 
 // Edit renames the folder and returns the updated folder.
@@ -71,8 +72,10 @@ func Delete(ctx context.Context, c *twitg0.Client, tweetID string) error {
 }
 
 // Get retrieves the bookmarks of the authenticated account, or the
-// content of one bookmark folder when folderID is not empty.
-func Get(ctx context.Context, c *twitg0.Client, count int, cursor, folderID string) (*twitg0.Result[*tweets.Tweet], error) {
+// content of one bookmark folder when folderID is not empty. A count of 0
+// asks for 20.
+func Get(ctx context.Context, c *twitg0.Client, folderID string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	count = core.CountOr(count, 20)
 	v := core.Vars{"count": count, "includePromotedContent": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -103,7 +106,7 @@ func Get(ctx context.Context, c *twitg0.Client, count int, cursor, folderID stri
 		prev = jsonx.CursorAt(entries, -2)
 	}
 	return core.NewResult(tweetsList, count, jsonx.LastCursor(entries), prev, func(ctx context.Context, cur string) (*twitg0.Result[*tweets.Tweet], error) {
-		return Get(ctx, c, count, cur, folderID)
+		return Get(ctx, c, folderID, count, cur)
 	}), nil
 }
 
@@ -143,8 +146,17 @@ func GetFolders(ctx context.Context, c *twitg0.Client, cursor string) (*twitg0.R
 // EditFolder renames a bookmark folder and returns the updated
 // folder.
 func EditFolder(ctx context.Context, c *twitg0.Client, folderID, name string) (*BookmarkFolder, error) {
-	return bookmarkFolderMutation(ctx, c, api.GQLEditBookmarkFolder,
-		core.Vars{"bookmark_collection_id": folderID, "name": name}, "bookmark_collection_update")
+	resp, _, err := core.From(c).GQLPost(ctx, api.GQLEditBookmarkFolder,
+		core.Vars{"bookmark_collection_id": folderID, "name": name}, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Like twifork, only a missing bookmark_collection_update is an error.
+	folder := jsonx.Map(resp, "data", "bookmark_collection_update")
+	if folder == nil {
+		return nil, core.MissingError(resp, twitg0.ErrTwitter, "X returned no bookmark folder")
+	}
+	return newBookmarkFolder(c, folder), nil
 }
 
 // DeleteFolder deletes a bookmark folder.
@@ -154,23 +166,18 @@ func DeleteFolder(ctx context.Context, c *twitg0.Client, folderID string) error 
 
 // CreateFolder creates a bookmark folder.
 func CreateFolder(ctx context.Context, c *twitg0.Client, name string) (*BookmarkFolder, error) {
-	return bookmarkFolderMutation(ctx, c, api.GQLCreateBookmarkFolder, core.Vars{"name": name}, "bookmark_collection_create")
-}
-
-// bookmarkFolderMutation sends a folder mutation and builds the folder X
-// answers with under data[key].
-func bookmarkFolderMutation(ctx context.Context, c *twitg0.Client, endpoint string, v core.Vars, key string) (*BookmarkFolder, error) {
-	resp, _, err := core.From(c).GQLPost(ctx, endpoint, v, nil, nil)
+	resp, _, err := core.From(c).GQLPost(ctx, api.GQLCreateBookmarkFolder, core.Vars{"name": name}, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	folder := jsonx.Map(resp, "data", key)
+	// Bookmark collections are Premium-only: other accounts get code 37,
+	// "User is not authorized to use bookmark collections", and no folder.
+	if err := core.FatalBodyError(resp, "bookmark_collection_create", "failed to create the bookmark folder"); err != nil {
+		return nil, err
+	}
+	folder := jsonx.Map(resp, "data", "bookmark_collection_create")
 	if folder == nil {
-		// Bookmark collections are Premium-only: other accounts get code 37,
-		// "User is not authorized to use bookmark collections", and no data.
-		return nil, core.MissingError(resp, twitg0.ErrTwitter, "X returned no bookmark folder")
+		return nil, core.NewErr(twitg0.ErrTwitter, "X returned no folder for the new bookmark collection")
 	}
 	return newBookmarkFolder(c, folder), nil
 }
-
-// --- helpers shared by the bookmarks / lists / communities family ("blc") ---

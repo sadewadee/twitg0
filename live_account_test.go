@@ -118,7 +118,7 @@ func TestLiveAccount(t *testing.T) {
 		logPage(t, "notifications.Get", lenOr(page), cursorOf(page), err)
 	})
 	step("bookmarks", func(t *testing.T) {
-		page, err := bookmarks.Get(ctx, c, 20, "", "")
+		page, err := bookmarks.Get(ctx, c, "", 20, "")
 		logPage(t, "bookmarks.Get", lenOr(page), cursorOf(page), err)
 	})
 	step("lists", func(t *testing.T) {
