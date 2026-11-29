@@ -41,7 +41,7 @@ The root package holds the `Client` and what every call shares: options, errors,
 
 | Package | What it does |
 | --- | --- |
-| `users` | profiles, follow / block / mute, followers and following, profile updates |
+| `users` | profiles, follow / block / mute, followers and following, profile updates; prospecting details (`Website`, `Emails`, `IsBusiness`) and `Filter` |
 | `tweets` | read (with replies, threads), post (replies, quotes, polls, media, long posts), delete, like, retweet, pin, schedule |
 | `timelines` | home timelines, a user's tweets, replies, media, likes, highlights |
 | `search` | tweets, users, advanced queries (`BuildQuery`), mentions |

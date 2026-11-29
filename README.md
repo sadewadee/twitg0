@@ -63,7 +63,7 @@ twitg0 --cookies cookies.json serve --token s3cret --addr :8080
 | `GET /v1/search/users?q=` | search accounts (needs `--cookies`) |
 | `GET /docs`, `GET /openapi.yaml` | Swagger UI and the spec |
 
-Add `raw=true` to get the payload X sent alongside the summary. Errors are JSON (`{"error": {"code": "not_found", ...}}`) with matching status codes; a rate limit answers 429 with `Retry-After`. The server binds to localhost by default; it uses your X account, so set `--token` (or `TWITG0_TOKEN`) before exposing it. An expired guest token is renewed on its own.
+Both search routes take account filters (`min_followers`, `min_account_age_days`, `min_follow_ratio`, `has_bio`, `has_website`, `has_email`, `exclude_default_avatar`, `exclude_automated`, `business_only`), and every user object carries `website` (the real address behind the t.co link), the `emails` in the bio, and `is_business` / `is_automated` flags — see [REST API](docs/rest-api.md#account-filters). Add `raw=true` to get the payload X sent alongside the summary. Errors are JSON (`{"error": {"code": "not_found", ...}}`) with matching status codes; a rate limit answers 429 with `Retry-After`. The server binds to localhost by default; it uses your X account, so set `--token` (or `TWITG0_TOKEN`) before exposing it. An expired guest token is renewed on its own.
 
 ## Versioning
 
@@ -208,7 +208,7 @@ err = u.Follow(ctx) // objects keep the client they were fetched with
 | `tweets` | `GetByID` (with replies and thread), `GetByIDs`, `GetThread`, `Create` (replies, polls, media, long posts, communities), `Delete`, `Favorite` / `Retweet` / `Pin`, scheduled tweets |
 | `timelines` | `GetHome`, `GetLatest`, `GetUserTweets`, `GetUserHighlights` |
 | `media` | `Upload` (chunked, with processing wait), alt text, `Media.Download`, `Media.GetSubtitles`, `Stream.Download` |
-| `users` | `GetByID`, `GetByScreenName`, `Me`, follow / block / mute, followers / following (and ids), `UpdateProfile` |
+| `users` | `GetByID`, `GetByScreenName`, `Me`, follow / block / mute, followers / following (and ids), `UpdateProfile`; `Website`, `Emails`, `IsBusiness`, `AccountAge`, `FollowRatio`, and `Filter{...}.Match` for prospecting |
 | `dm` | `Send`, history, inbox, reactions, groups |
 | `lists`, `bookmarks`, `communities` | create / edit / delete, members, timelines, folders |
 | `trends`, `geo`, `notifications` | `trends.Get`, `trends.GetPlaceTrends`, `geo.Search`, `notifications.Get` |
