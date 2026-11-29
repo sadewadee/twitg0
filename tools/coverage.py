@@ -242,7 +242,6 @@ MAP = {
     'list.py:List': {'created_at_datetime': 'lists.List.CreatedAtTime'},
     'community.py:CommunityMember': {'profile_image_url_https': 'communities.CommunityMember.ProfileImageURL'},
     'trend.py:Location': {'placeType': 'trends.Location.PlaceTypeCode'},
-    'spaces.py:SpaceChat': {'connect': 'spaces.Spaces.Chat', 'listen': 'spaces.Spaces.StreamLiveChat'},
     'client/client.py:Client': {
         'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New', 'login': 'login.Login',
         'unlock': 'twitg0.Client.Unlock', 'captcha_solver': 'captcha.Use',
@@ -272,13 +271,12 @@ MAP = {
         'dm_update': 'streaming.TopicDMUpdate',
         'dm_typing': 'streaming.TopicDMTyping',
     },
-    'spaces.py:Spaces': {'get_space_by_url': 'spaces.Spaces.GetSpace'},
+    'spaces.py:Spaces': {'get_space_by_url': 'spaces.Spaces.GetSpace', 'aclose': 'spaces.Spaces.Close'},
     'utils.py:Result': {'next': 'twitg0.Result.Next', 'previous': 'twitg0.Result.Previous'},
 }
 
 # Deliberately not ported, with the reason.
 WEBRTC = 'the WebRTC side of Spaces (speaking, listening) is not supported'
-LIVECHAT = 'sending live chat over the WebSocket is not supported; reading it is (Spaces.StreamLiveChat)'
 
 # Present in Go but deliberately not public: the plumbing lives in
 # internal/core (and internal/api); feature packages use it, callers do not.
@@ -322,8 +320,7 @@ INTERNAL_CLASSES = {
     'x_client_transaction/cubic_curve.py:Cubic': 'transaction.cubic',
 }
 EXCLUDED = {
-    'spaces.py:SpaceChat': {'send': LIVECHAT, 'close': LIVECHAT},
-    'spaces.py:Spaces': {'speak': WEBRTC, 'host': WEBRTC, 'listen': WEBRTC, 'aclose': 'nothing to close in Go'},
+    'spaces.py:Spaces': {'speak': WEBRTC, 'host': WEBRTC, 'listen': WEBRTC},
 }
 EXCLUDED_CLASSES = {
     'spaces.py:JanusClient': WEBRTC,

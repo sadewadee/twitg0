@@ -50,7 +50,7 @@ The root package holds the `Client` and what every call shares: options, errors,
 | `lists`, `bookmarks`, `communities` | create, edit, members, timelines, folders |
 | `notifications`, `trends`, `geo` | notification tabs, trends and the Explore page, places |
 | `streaming` | live tweet engagement and DM events |
-| `spaces` | Spaces lookup, stream URLs, chat history, hosting and moderation |
+| `spaces` | Spaces lookup, stream URLs, chat (history and live), hosting and moderation |
 | `impersonate` | a Chrome-like transport for Cloudflare 403s (see [Transport](transport.md)) |
 
 Models keep a reference to the client they were fetched with, so calls of their own package are one step away:
