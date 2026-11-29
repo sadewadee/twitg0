@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/sadewadee/twitg0/internal/api"
 	"github.com/sadewadee/twitg0/internal/core"
 	"github.com/sadewadee/twitg0/internal/jsonx"
+	"github.com/sadewadee/twitg0/internal/uimetrics"
 )
 
 // RetiredMessage explains why the flow ends in ErrLoginRetired.
@@ -125,11 +125,8 @@ func Login(ctx context.Context, c *twitg0.Client, o Options) (map[string]any, er
 
 	uiMetrics := ""
 	if !o.DisableUIMetrics {
-		script, err := fetchUIMetrics(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		if uiMetrics, err = SolveUIMetrics(script); err != nil {
+		var err error
+		if uiMetrics, err = uimetrics.FetchAndSolve(ctx, core.From(c)); err != nil {
 			return nil, err
 		}
 	}
@@ -256,20 +253,6 @@ func guestToken(ctx context.Context, c *twitg0.Client) (string, error) {
 	return token, nil
 }
 
-// fetchUIMetrics downloads the instrumentation script; the web client
-// still loads it from twitter.com.
-func fetchUIMetrics(ctx context.Context, c *twitg0.Client) (string, error) {
-	resp, err := core.From(c).Send(ctx, http.MethodGet, "https://twitter.com/i/js_inst?c_name=ui_metrics", http.Header{}, nil, true)
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode >= 400 {
-		return "", &twitg0.APIError{Kind: core.StatusKind(resp.StatusCode), StatusCode: resp.StatusCode,
-			Message: "ui_metrics script: " + core.Truncate(string(resp.Body), 200)}
-	}
-	return string(resp.Body), nil
-}
-
 // ask gets a code from the caller, showing X's prompt.
 func ask(ctx context.Context, o Options, flow *Flow) (string, error) {
 	prompt := jsonx.Str(jsonx.FindFirst(flow.Response, "secondary_text"), "text")
@@ -284,3 +267,9 @@ func ask(ctx context.Context, o Options, flow *Flow) (string, error) {
 	}
 	return strings.TrimSpace(line), nil
 }
+
+// SolveUIMetrics runs the body of the ui_metrics script X serves for the
+// LoginJsInstrumentationSubtask and returns its result as JSON, the answer
+// that subtask expects. The script only measures a document, so it runs
+// against a minimal mock DOM, in a sandbox, under a time limit.
+func SolveUIMetrics(script string) (string, error) { return uimetrics.Solve(script) }

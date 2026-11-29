@@ -32,6 +32,7 @@ type route struct {
 	status int
 	body   string
 	fn     func(Call) (int, string)
+	hfn    func(Call) (int, http.Header, string)
 	header http.Header
 }
 
@@ -102,6 +103,14 @@ func (f *X) OnFunc(match string, fn func(Call) (int, string)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.routes = append([]route{{match: match, fn: fn}}, f.routes...)
+}
+
+// OnResponseFunc answers matching requests with the status, extra
+// response headers and body fn returns.
+func (f *X) OnResponseFunc(match string, fn func(Call) (int, http.Header, string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routes = append([]route{{match: match, hfn: fn}}, f.routes...)
 }
 
 // Last returns the most recent API call whose URL contains match.
@@ -185,8 +194,12 @@ func (f *X) Do(req *http.Request) (*http.Response, error) {
 			if r.fn != nil {
 				return respond(r.fn(call))
 			}
-			resp, err := respond(r.status, r.body)
-			for k, v := range r.header {
+			status, body, header := r.status, r.body, r.header
+			if r.hfn != nil {
+				status, header, body = r.hfn(call)
+			}
+			resp, err := respond(status, body)
+			for k, v := range header {
 				resp.Header[k] = v
 			}
 			return resp, err

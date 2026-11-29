@@ -204,7 +204,7 @@ func generate(method, path string, keyBytes []byte, animKey string, now int64, r
 	for _, b := range arr {
 		out = append(out, b^random)
 	}
-	return strings.TrimRight(base64.StdEncoding.EncodeToString(out), "=")
+	return strings.TrimRight(base64Encode(out), "=")
 }
 
 type homePage struct {

@@ -174,3 +174,9 @@ func (c *Client) RateLimitRemaining() (n int, ok bool) { return c.s.RateLimitRem
 // RateLimitReset is the unix time at which the current window resets, as
 // reported by the last response.
 func (c *Client) RateLimitReset() (unix int, ok bool) { return c.s.RateLimitReset() }
+
+// Unlock unlocks a locked account by solving the captcha on
+// x.com/account/access with the solver set by captcha.Use. Without one it
+// returns ErrNoCaptchaSolver. With a solver set, a call answered "account
+// locked" unlocks the account on its own and is made again.
+func (c *Client) Unlock(ctx context.Context) error { return c.s.Unlock(ctx) }

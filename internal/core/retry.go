@@ -31,6 +31,9 @@ const maxBackoff = 30 * time.Second
 // codeBadGuestToken is X's answer to an expired guest token.
 const codeBadGuestToken = 239
 
+// codeAccountLocked is X's answer for a locked account.
+const codeAccountLocked = 326
+
 // WithRetry sets how failed calls are repeated; see Retry.
 func WithRetry(r Retry) Option {
 	return func(s *Session) error {
@@ -63,11 +66,15 @@ func WithDelay(lo, hi time.Duration) Option {
 //     only: a write may have gone through, and repeating it could post twice;
 //   - an expired guest token is renewed once and the call repeated.
 func (s *Session) Request(ctx context.Context, method, rawURL string, o *Call) (any, *Response, error) {
-	reactivated := false
+	if o == nil {
+		o = &Call{}
+	}
+	reactivated, unlocked := false, false
 	for attempt := 0; ; attempt++ {
 		if err := s.pace(ctx); err != nil {
 			return nil, nil, err
 		}
+		backup := s.Cookies()
 		data, resp, err := s.request(ctx, method, rawURL, o)
 		if err == nil || ctx.Err() != nil {
 			return data, resp, err
@@ -75,6 +82,18 @@ func (s *Session) Request(ctx context.Context, method, rawURL string, o *Call) (
 		var apiErr *APIError
 		isAPI := errors.As(err, &apiErr)
 
+		if isAPI && apiErr.Code == codeAccountLocked && !unlocked && !o.NoUnlock && s.unlocker() != nil {
+			// A captcha solver is set: unlock the account, put the cookies
+			// back as they were before the call, and make it again with a
+			// fresh transaction id.
+			unlocked = true
+			if uerr := s.Unlock(ctx); uerr != nil {
+				return data, resp, uerr
+			}
+			s.RestoreCookies(backup)
+			attempt--
+			continue
+		}
 		if s.guest && !reactivated && isAPI && apiErr.Code == codeBadGuestToken {
 			reactivated = true
 			if s.Activate(ctx) == nil {
