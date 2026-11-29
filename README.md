@@ -4,7 +4,7 @@
 
 twitg0 speaks the same internal API the x.com web app does, so anything you can do in a browser tab you can do from a Go program — search, timelines, tweets, DMs, lists, bookmarks, communities, trends — with nothing but the cookies of a logged-in session.
 
-It is a Go port of [twifork](https://github.com/PawiX25/twifork), the maintained fork of [twikit](https://github.com/d60/twikit), and carries over the fixes that keep it working against X as it is today — most importantly the `x-client-transaction-id` handshake.
+It is a Go port of [twifork](https://github.com/PawiX25/twifork), the maintained fork of [twikit](https://github.com/d60/twikit), and it is built to behave like it: the same requests on the wire, the same defaults, the same answers. If twifork does it, twitg0 does it the same way — including the fixes that keep it working against X as it is today, most importantly the `x-client-transaction-id` handshake.
 
 ```go
 client, _ := twitg0.New()
@@ -25,7 +25,7 @@ for err == nil && page.Len() > 0 {
 go get github.com/sadewadee/twitg0
 ```
 
-Go 1.24+. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
+Go 1.24.1+. The core package imports one module outside the standard library (`golang.org/x/net`, for HTML parsing). The heavier pieces live in sub-packages and are only compiled in when you import them: `impersonate` (browser TLS / HTTP/2 fingerprint), `uimetrics` (a JavaScript engine, for account unlock) and `voice` (WebRTC, for speaking and listening in Spaces).
 
 ## Why Go
 
@@ -36,7 +36,7 @@ Go 1.24+. The core imports one module outside the standard library (`golang.org/
 
 ## Log in with cookies
 
-X retired the password login flow for plain HTTP clients (it now needs a token produced by obfuscated in-page JavaScript), so there is no `Login`. Log in once in a browser, export the cookies, reuse them:
+Log in once in a browser, export the cookies, reuse them:
 
 ```go
 client.SetCookies(map[string]string{"auth_token": "...", "ct0": "..."})
@@ -50,6 +50,8 @@ if ok, _ := client.IsLoggedIn(ctx); !ok {
 ```
 
 Cookies are only ever sent to `x.com` / `twitter.com` hosts; media CDNs never see them.
+
+`client.Login` exists and sends what twifork's `login()` sends, but X has retired that flow for plain HTTP clients (it now needs a token produced by obfuscated in-page JavaScript), so it fails with `ErrLoginRetired` — exactly as it does in twifork. Cookies are the way in.
 
 ## No account? Use the guest client
 
@@ -78,18 +80,27 @@ Stop on an empty page, not on an empty cursor.
 | --- | --- |
 | `ErrUnauthorized`, `ErrInvalidSession` | Cookies missing, expired or rejected |
 | `ErrTooManyRequests` | Rate limited — see `(*APIError).RateLimitReset()` |
-| `ErrAccountLocked`, `ErrAccountSuspended` | The account needs attention in a browser |
+| `ErrAccountLocked`, `ErrAccountSuspended` | The account needs attention in a browser (or a captcha solver, see below) |
 | `ErrNotFound` | Gone — or, if it comes and goes, a stale transaction key: call `client.RefreshTransaction()` |
 | `ErrForbidden` with a Cloudflare HTML body | X rejected the TLS fingerprint — see below |
 
-## Cloudflare 403s and TLS fingerprints
+## Same on the wire as twifork
 
-Some X edges answer `403` with a Cloudflare HTML page to clients that do not look like a browser at the TLS layer. The optional `impersonate` package sends Chrome's ClientHello instead of Go's:
+X's edge fingerprints clients, so "the same requests" has to hold below the URL too:
+
+- **HTTP/1.1 by default**, like httpx. Go's own HTTP/2 fingerprint is recognised: measured against x.com, `UserByRestId` answers `403` with a Cloudflare page over Go's HTTP/2 and works over HTTP/1.1.
+- **The headers httpx adds** to every request (`Accept`, `Accept-Encoding`, `Connection`).
+- **The same defaults.** Go has no default arguments, so a `count` of `0` sends twifork's default for that call.
+- **The same idea of success.** A mutation X answers with `200` succeeds, even when the body says nothing changed ("already liked") — twifork hands back the response without raising, twitg0 returns a nil error.
+
+### Browser impersonation (optional)
+
+Some X edges still reject non-browser clients. The `impersonate` package is the counterpart of twifork's `impersonate=` option: it reproduces a browser's TLS ClientHello and its HTTP/2 fingerprint (SETTINGS, window size, header order), and takes the same profile names.
 
 ```go
 import "github.com/sadewadee/twitg0/impersonate"
 
-chrome, _ := impersonate.Chrome() // or impersonate.Chrome(impersonate.WithProxy("socks5://127.0.0.1:1080"))
+chrome, _ := impersonate.New("chrome124") // or impersonate.Chrome(), impersonate.WithProxy("socks5://...")
 client, _ := twitg0.New(twitg0.WithHTTPClient(chrome))
 ```
 
@@ -99,9 +110,24 @@ Find out whether you need it — the answer depends on your machine and network:
 go run ./examples/impersonate
 ```
 
-It runs the same calls through both transports and prints which ones X lets through. Two limits worth knowing: only the TLS layer is imitated (not Chrome's HTTP/2 settings and header order), and no fingerprint helps when the block is on the IP address, as it often is for datacenter ranges.
+It runs the same calls through both transports and prints which ones X lets through. No fingerprint helps when the block is on the IP address.
 
-The transport is an interface, so any client with a `Do(*http.Request)` method plugs in the same way. Without `impersonate`, proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`.
+The transport is an interface, so any client with a `Do(*http.Request)` method plugs in the same way. Without `impersonate`, proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`, or `client.SetProxy(...)` later.
+
+### Locked accounts
+
+A request answered with error code 326 means X locked the account behind a captcha. Give the client a solver and it unlocks and retries, as twifork does:
+
+```go
+import "github.com/sadewadee/twitg0/uimetrics"
+
+client, _ := twitg0.New(
+    twitg0.WithCaptchaSolver(twitg0.NewCapsolver("CAP-...")),
+    twitg0.WithUIMetrics(uimetrics.Solve),
+)
+```
+
+Without a solver the request fails with `ErrAccountLocked` and the decision is yours.
 
 ## What is covered
 
@@ -110,7 +136,7 @@ The transport is an interface, so any client with a `Do(*http.Request)` method p
 | Search | `SearchTweet`, `SearchUser`, `SearchTweetsByDate`, `BuildQuery` |
 | Tweets | `GetTweetByID` (with replies and thread), `GetTweetsByIDs`, `CreateTweet` (replies, polls, media, long posts, communities), `DeleteTweet`, like / retweet / pin, scheduled tweets |
 | Timelines | `GetTimeline`, `GetLatestTimeline`, `GetUserTweets`, `GetUserHighlightsTweets`, `GetUserMentions` |
-| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Stream.Download` |
+| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Stream.Download`, video subtitles |
 | Users | lookup, follow / block / mute, followers / following (and ids), `UpdateProfile` |
 | Direct messages | `SendDM`, history, inbox, reactions, groups |
 | Lists, bookmarks, communities | create / edit / delete, members, timelines, folders |
@@ -118,7 +144,15 @@ The transport is an interface, so any client with a `Do(*http.Request)` method p
 | Streaming | `GetStreamingSession` — live tweet engagement and DM events |
 | Spaces | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
 
-Not ported from twifork: password login (X retired it), the captcha-solver account unlock, video subtitles, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
+## Staying in step with twifork
+
+X rotates GraphQL query ids and feature flags every few weeks, and twifork tracks them. `UPSTREAM` records the twifork commit this port matches; to pick up a newer one:
+
+```bash
+python3 tools/sync_upstream.py /path/to/twifork
+```
+
+That regenerates `constants.go` and `endpoints.go` from the Python source, so no id is ever retyped by hand.
 
 ## Protect your account
 
