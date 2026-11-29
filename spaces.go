@@ -373,16 +373,22 @@ type Spaces struct {
 	retryDelay time.Duration
 }
 
-// Spaces returns a new entry point for X Spaces. Each call starts from a
-// clean slate (no Periscope login yet), so hold on to the value.
+// Spaces returns the entry point for X Spaces. The value is cached on the
+// client, so the Periscope login behind it is done once; SetCookies and
+// ClearCookies drop it, so a login never outlives an account switch.
 func (c *Client) Spaces() *Spaces {
-	p := &ProxseeAPI{c: c}
-	return &Spaces{
-		Proxsee:    p,
-		Chatman:    &ChatmanAPI{c: c, proxsee: p},
-		c:          c,
-		retryDelay: time.Second,
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.spaces == nil {
+		p := &ProxseeAPI{c: c}
+		c.spaces = &Spaces{
+			Proxsee:    p,
+			Chatman:    &ChatmanAPI{c: c, proxsee: p},
+			c:          c,
+			retryDelay: time.Second,
+		}
 	}
+	return c.spaces
 }
 
 // spacesExtractID accepts a bare Space id or an x.com/i/spaces/<id> URL.

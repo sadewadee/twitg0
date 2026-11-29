@@ -495,13 +495,13 @@ func TestEndSpace(t *testing.T) {
 
 	// Failing to log in means nothing ended: that one is reported.
 	fx.on("loginTwitterToken", `{}`)
-	if err := c.Spaces().EndSpace(ctx, spacesTestID); !errors.Is(err, ErrProxseeAuth) {
+	if err := spacesFresh(c).EndSpace(ctx, spacesTestID); !errors.Is(err, ErrProxseeAuth) {
 		t.Fatalf("want ErrProxseeAuth, got %v", err)
 	}
 	// So is an X-side failure, without retries.
 	fx.onStatus("AuthenticatePeriscope", 401, `{}`)
 	n = fx.count("AuthenticatePeriscope")
-	if err := c.Spaces().EndSpace(ctx, spacesTestID); !errors.Is(err, ErrUnauthorized) || fx.count("AuthenticatePeriscope") != n+1 {
+	if err := spacesFresh(c).EndSpace(ctx, spacesTestID); !errors.Is(err, ErrUnauthorized) || fx.count("AuthenticatePeriscope") != n+1 {
 		t.Fatalf("want one ErrUnauthorized, got %v after %d tries", err, fx.count("AuthenticatePeriscope")-n)
 	}
 }
@@ -846,4 +846,13 @@ func TestSpacesSharing(t *testing.T) {
 	}
 	spacesSameJSON(t, "associate", fx.last("associateTweetWithBroadcast").Body,
 		`{"broadcast_id":"1DXGydznBYWKM","tweet_id":"t9","tweet_external":false,"cookie":"PCOOKIE"}`)
+}
+
+// spacesFresh drops the cached facade, as an account switch would, so the
+// next call starts without a Periscope login.
+func spacesFresh(c *Client) *Spaces {
+	c.mu.Lock()
+	c.spaces = nil
+	c.mu.Unlock()
+	return c.Spaces()
 }

@@ -25,8 +25,9 @@ import (
 type Client struct {
 	*session
 
-	userID string // memoised id of the authenticated account
-	actAs  string // delegated account id, see SetDelegateAccount
+	userID string  // memoised id of the authenticated account
+	actAs  string  // delegated account id, see SetDelegateAccount
+	spaces *Spaces // lazily built by Spaces()
 }
 
 // New returns a Client. Call SetCookies or LoadCookies before making
@@ -97,6 +98,7 @@ func (c *Client) SetCookies(cookies map[string]string) {
 	// previous session.
 	c.mu.Lock()
 	c.userID = ""
+	c.spaces = nil
 	c.mu.Unlock()
 	c.tx.Reset()
 }
@@ -106,6 +108,7 @@ func (c *Client) ClearCookies() {
 	c.restoreCookies(nil)
 	c.mu.Lock()
 	c.userID = ""
+	c.spaces = nil
 	c.mu.Unlock()
 	c.tx.Reset()
 }
