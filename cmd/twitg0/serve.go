@@ -44,7 +44,7 @@ var apiRoutes = []string{
 // server is the HTTP bridge `twitg0 serve` runs: a small REST API over one
 // Client, for programs that are not written in Go.
 type server struct {
-	c       *twitg0.Client
+	pool    *twitg0.Pool
 	timeout time.Duration
 	token   string
 
@@ -60,8 +60,8 @@ type badRequest struct{ msg string }
 
 func (e badRequest) Error() string { return e.msg }
 
-func serve(ctx context.Context, c *twitg0.Client, addr, token string, timeout time.Duration, errOut io.Writer) error {
-	s := &server{c: c, timeout: timeout, token: token}
+func serve(ctx context.Context, pool *twitg0.Pool, addr, token string, timeout time.Duration, errOut io.Writer) error {
+	s := &server{pool: pool, timeout: timeout, token: token}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -95,9 +95,32 @@ func (s *server) routes() http.Handler {
 		w.Write(openapiSpec)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "guest": s.c.IsGuest(), "version": currentVersion()})
+		type account struct {
+			Name         string     `json:"name"`
+			Guest        bool       `json:"guest"`
+			PausedUntil  *time.Time `json:"paused_until,omitempty"`
+			OutOfService bool       `json:"out_of_service,omitempty"`
+			Error        string     `json:"error,omitempty"`
+		}
+		var accounts []account
+		available := 0
+		for _, a := range s.pool.Accounts() {
+			acc := account{Name: a.Name, Guest: a.Client.IsGuest(), PausedUntil: timePtr(a.PausedUntil), OutOfService: a.OutOfService}
+			if a.Err != nil {
+				acc.Error = a.Err.Error()
+			}
+			if a.PausedUntil.IsZero() && !a.OutOfService {
+				available++
+			}
+			accounts = append(accounts, acc)
+		}
+		status := "ok"
+		if available == 0 {
+			status = "degraded"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": currentVersion(), "accounts": accounts})
 	})
-	handlers := map[string]func(context.Context, *http.Request) (any, error){
+	handlers := map[string]func(context.Context, *twitg0.Client, *http.Request) (any, error){
 		"GET /v1/users/{screen_name}":        s.getUser,
 		"GET /v1/users/{screen_name}/tweets": s.getUserTweets,
 		"GET /v1/tweets/{id}":                s.getTweet,
@@ -112,7 +135,7 @@ func (s *server) routes() http.Handler {
 
 // api wraps a handler with the bearer token check, the per-request timeout
 // and the error mapping.
-func (s *server) api(h func(context.Context, *http.Request) (any, error)) http.Handler {
+func (s *server) api(h func(context.Context, *twitg0.Client, *http.Request) (any, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.token != "" {
 			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -124,7 +147,12 @@ func (s *server) api(h func(context.Context, *http.Request) (any, error)) http.H
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
 		defer cancel()
-		v, err := s.withGuestRetry(ctx, func() (any, error) { return h(ctx, r) })
+		var v any
+		err := s.pool.Do(ctx, func(c *twitg0.Client) error {
+			var err error
+			v, err = s.withGuestRetry(ctx, c, func() (any, error) { return h(ctx, c, r) })
+			return err
+		})
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -135,13 +163,13 @@ func (s *server) api(h func(context.Context, *http.Request) (any, error)) http.H
 
 // withGuestRetry runs call once more after a fresh guest activation when a
 // guest token has expired; X answers an expired one with 401 or 403.
-func (s *server) withGuestRetry(ctx context.Context, call func() (any, error)) (any, error) {
+func (s *server) withGuestRetry(ctx context.Context, c *twitg0.Client, call func() (any, error)) (any, error) {
 	v, err := call()
-	if err == nil || !s.c.IsGuest() || !(errors.Is(err, twitg0.ErrForbidden) || errors.Is(err, twitg0.ErrUnauthorized)) {
+	if err == nil || !c.IsGuest() || !(errors.Is(err, twitg0.ErrForbidden) || errors.Is(err, twitg0.ErrUnauthorized)) {
 		return v, err
 	}
 	s.activateMu.Lock()
-	aerr := s.c.Activate(ctx)
+	aerr := c.Activate(ctx)
 	s.activateMu.Unlock()
 	if aerr != nil {
 		return nil, err
@@ -188,43 +216,43 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *server) getUser(ctx context.Context, r *http.Request) (any, error) {
-	u, err := users.GetByScreenName(ctx, s.c, strings.TrimPrefix(r.PathValue("screen_name"), "@"))
+func (s *server) getUser(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
+	u, err := users.GetByScreenName(ctx, c, strings.TrimPrefix(r.PathValue("screen_name"), "@"))
 	if err != nil {
 		return nil, err
 	}
 	return toUser(u, wantRaw(r)), nil
 }
 
-func (s *server) getUserTweets(ctx context.Context, r *http.Request) (any, error) {
+func (s *server) getUserTweets(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
 	count, err := countParam(r)
 	if err != nil {
 		return nil, err
 	}
-	u, err := users.GetByScreenName(ctx, s.c, strings.TrimPrefix(r.PathValue("screen_name"), "@"))
+	u, err := users.GetByScreenName(ctx, c, strings.TrimPrefix(r.PathValue("screen_name"), "@"))
 	if err != nil {
 		return nil, err
 	}
-	page, err := timelines.GetUserTweets(ctx, s.c, u.ID, timelines.TweetTypeTweets, count, r.URL.Query().Get("cursor"))
+	page, err := timelines.GetUserTweets(ctx, c, u.ID, timelines.TweetTypeTweets, count, r.URL.Query().Get("cursor"))
 	if err != nil {
 		return nil, err
 	}
 	return tweetPage(page, wantRaw(r)), nil
 }
 
-func (s *server) getTweet(ctx context.Context, r *http.Request) (any, error) {
+func (s *server) getTweet(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
 		return nil, badRequest{"id must be a numeric tweet id"}
 	}
-	t, err := tweets.GetByID(ctx, s.c, id, "")
+	t, err := tweets.GetByID(ctx, c, id, "")
 	if err != nil {
 		return nil, err
 	}
 	return toTweet(t, wantRaw(r)), nil
 }
 
-func (s *server) searchTweets(ctx context.Context, r *http.Request) (any, error) {
+func (s *server) searchTweets(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
 	q, count, err := searchParams(r)
 	if err != nil {
 		return nil, err
@@ -239,25 +267,25 @@ func (s *server) searchTweets(ctx context.Context, r *http.Request) (any, error)
 	default:
 		return nil, badRequest{"product must be latest, top or media"}
 	}
-	if s.c.IsGuest() {
+	if c.IsGuest() {
 		return nil, errNeedsLogin
 	}
-	page, err := search.Tweets(ctx, s.c, q, product, count, r.URL.Query().Get("cursor"))
+	page, err := search.Tweets(ctx, c, q, product, count, r.URL.Query().Get("cursor"))
 	if err != nil {
 		return nil, err
 	}
 	return tweetPage(page, wantRaw(r)), nil
 }
 
-func (s *server) searchUsers(ctx context.Context, r *http.Request) (any, error) {
+func (s *server) searchUsers(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
 	q, count, err := searchParams(r)
 	if err != nil {
 		return nil, err
 	}
-	if s.c.IsGuest() {
+	if c.IsGuest() {
 		return nil, errNeedsLogin
 	}
-	page, err := search.Users(ctx, s.c, q, count, r.URL.Query().Get("cursor"))
+	page, err := search.Users(ctx, c, q, count, r.URL.Query().Get("cursor"))
 	if err != nil {
 		return nil, err
 	}

@@ -89,6 +89,36 @@ if ok, _ := client.IsLoggedIn(ctx); !ok {
 
 Cookies are only ever sent to `x.com` / `twitter.com` hosts; media CDNs never see them.
 
+## Keep the session, use several accounts
+
+`SaveSession` writes the cookies together with the user agent, language, proxy and account id — what X sees should stay stable for an account — and `LoadSession` picks it all up again. Save after a run: X refreshes cookies as it goes.
+
+```go
+client.SaveSession("gopher.json")                 // 0600, replaced atomically
+client, err := twitg0.LoadSession("gopher.json")  // opts given here override the saved ones
+```
+
+A `Pool` spreads reads over several accounts. When X throttles one, it rests until the limit lifts (or `Pool.Cooldown`) and the call moves on; an account whose session broke is taken out of service. Writes belong to one account: make them with that account's client.
+
+```go
+pool := twitg0.NewPool()
+pool.Add("main", mainClient)
+pool.Add("backup", backupClient)
+err := pool.Do(ctx, func(c *twitg0.Client) error {
+    page, err = search.Tweets(ctx, c, "golang", search.Latest, 20, "")
+    return err
+})
+// errors.Is(err, twitg0.ErrPoolExhausted) when every account is resting or broken
+```
+
+The CLI keeps named accounts (in `$TWITG0_HOME`, by default under the user config directory) and saves refreshed cookies back after each run:
+
+```bash
+twitg0 account add main cookies.json        # checks the cookies, then saves the session
+twitg0 --account main search golang
+twitg0 --account main --account backup serve # serve rotates over both; /healthz shows their state
+```
+
 ## No account? Use the guest client
 
 ```go

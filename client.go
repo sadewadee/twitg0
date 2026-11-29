@@ -106,10 +106,19 @@ func (c *Client) LoadCookies(path string) error {
 
 // ParseCookies decodes a cookie export: a flat JSON object or a list of
 // {"name": ..., "value": ...} objects.
+//
+// A session file written by SaveSession is accepted too; its cookies are
+// returned.
 func ParseCookies(data []byte) (map[string]string, error) {
 	var flat map[string]string
 	if err := json.Unmarshal(data, &flat); err == nil {
 		return flat, nil
+	}
+	var st struct {
+		Cookies map[string]string `json:"cookies"`
+	}
+	if err := json.Unmarshal(data, &st); err == nil && st.Cookies != nil {
+		return st.Cookies, nil
 	}
 	var list []struct {
 		Name  string `json:"name"`
