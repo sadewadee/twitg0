@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. It is a port of the Python library [twifork](https://github.com/PawiX25/twifork) (a twikit fork); when behaviour is unclear, twifork is the reference. There is no password login (X retired it): auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or the unauthenticated `GuestClient`.
+`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. There is no password login (X retired it): auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or the unauthenticated `GuestClient`.
 
 ## Commands
 
@@ -18,15 +18,14 @@ TWITG0_LIVE=1 go test -run TestLive -v .   # live tests against x.com (skipped o
 go run ./examples/impersonate              # compare default vs Chrome-TLS transport on this network
 ```
 
-Syncing GraphQL query ids / feature flags from upstream (X rotates them):
+Syncing GraphQL query ids / feature flags (X rotates them) from the reference checkout described in the docstring of `tools/sync_upstream.py`:
 
 ```bash
-git clone https://github.com/PawiX25/twifork /tmp/twifork
-python3 tools/sync_upstream.py /tmp/twifork
+python3 tools/sync_upstream.py /path/to/checkout
 gofmt -w constants.go endpoints.go && go test ./...
 ```
 
-`constants.go` and `endpoints.go` are **generated — do not hand-edit**; `UPSTREAM` records the twifork commit last synced. A newly synced endpoint or feature map still needs a Go caller written by hand.
+`constants.go` and `endpoints.go` are **generated — do not hand-edit**; `UPSTREAM` records the reference commit last synced. A newly synced endpoint or feature map still needs a Go caller written by hand.
 
 ## Architecture
 

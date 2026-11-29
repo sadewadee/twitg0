@@ -4,7 +4,7 @@
 
 twitg0 speaks the same internal API the x.com web app does, so anything you can do in a browser tab you can do from a Go program — search, timelines, tweets, DMs, lists, bookmarks, communities, trends — with nothing but the cookies of a logged-in session.
 
-It is a Go port of [twifork](https://github.com/PawiX25/twifork), the maintained fork of [twikit](https://github.com/d60/twikit), and carries over the fixes that keep it working against X as it is today — most importantly the `x-client-transaction-id` handshake.
+It keeps up with X as it is today — most importantly the `x-client-transaction-id` handshake the web API now requires.
 
 ```go
 client, _ := twitg0.New()
@@ -84,7 +84,7 @@ Stop on an empty page, not on an empty cursor.
 
 ## Cloudflare 403s and TLS fingerprints
 
-Some X edges answer `403` with a Cloudflare HTML page to clients that do not look like a browser at the TLS layer. The optional `impersonate` package sends Chrome's ClientHello instead of Go's:
+Some X edges answer `403` with a Cloudflare HTML page to clients that do not look like a browser at the TLS layer. The optional `impersonate` package makes the connection look like Chrome's, at the TLS and HTTP/2 layers, instead of Go's:
 
 ```go
 import "github.com/sadewadee/twitg0/impersonate"
@@ -99,7 +99,7 @@ Find out whether you need it — the answer depends on your machine and network:
 go run ./examples/impersonate
 ```
 
-It runs the same calls through both transports and prints which ones X lets through. Two limits worth knowing: only the TLS layer is imitated (not Chrome's HTTP/2 settings and header order), and no fingerprint helps when the block is on the IP address, as it often is for datacenter ranges.
+It runs the same calls through both transports and prints which ones X lets through. `impersonate` reproduces Chrome's TLS ClientHello and its HTTP/2 fingerprint (SETTINGS, window size, pseudo-header order), but no fingerprint helps when the block is on the IP address, as it often is for datacenter ranges.
 
 The transport is an interface, so any client with a `Do(*http.Request)` method plugs in the same way. Without `impersonate`, proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`.
 
@@ -128,8 +128,8 @@ This is an unofficial API. Used carelessly it can get an account locked.
 - Reuse cookies instead of logging in again and again.
 - Go easy on DMs — X watches them closely.
 
-## Credits
+## License
 
-twitg0 is a port of **[twifork](https://github.com/PawiX25/twifork)** by PawiX25, a fork of **[twikit](https://github.com/d60/twikit)** by d60. The transaction-id algorithm comes from [TweeterPy](https://github.com/iSarabjitDhiman/TweeterPy). MIT licensed, like its ancestors.
+MIT — see [LICENSE](LICENSE).
 
 Independent and unofficial: not affiliated with, endorsed by, or sponsored by X Corp.
