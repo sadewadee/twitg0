@@ -72,6 +72,10 @@ type globals struct {
 	chrome  bool
 	json    bool
 	timeout time.Duration
+
+	retries       int
+	rateLimitWait time.Duration
+	delay         string
 }
 
 // run is main without the process: extra options are appended to the
@@ -85,6 +89,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 	fs.BoolVar(&g.chrome, "chrome", false, "send Chrome's TLS and HTTP/2 fingerprint (helps against Cloudflare 403s)")
 	fs.BoolVar(&g.json, "json", false, "print the raw JSON X sent instead of a summary")
 	fs.DurationVar(&g.timeout, "timeout", time.Minute, "give up after this long (per request with serve)")
+	fs.IntVar(&g.retries, "retries", twitg0.DefaultRetry.Attempts, "repeat a read that hit a server error or a dropped connection this many times")
+	fs.DurationVar(&g.rateLimitWait, "rate-limit-wait", 0, "wait up to this long for a rate limit to reset instead of failing")
+	fs.StringVar(&g.delay, "delay", "", "random pause before every call, e.g. 1s-3s or 2s")
 	fs.Usage = func() {
 		fmt.Fprint(errOut, usage)
 		fs.PrintDefaults()
@@ -217,6 +224,40 @@ func currentVersion() string {
 }
 
 func options(g globals, chrome bool) ([]twitg0.Option, error) {
+	opts := []twitg0.Option{twitg0.WithRetry(twitg0.Retry{
+		Attempts: g.retries, Backoff: twitg0.DefaultRetry.Backoff, MaxRateLimitWait: g.rateLimitWait,
+	})}
+	if g.delay != "" {
+		lo, hi, err := parseDelay(g.delay)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, twitg0.WithDelay(lo, hi))
+	}
+	transport, err := transportOptions(g, chrome)
+	return append(opts, transport...), err
+}
+
+// parseDelay reads "2s" or "1s-3s".
+func parseDelay(v string) (time.Duration, time.Duration, error) {
+	a, b, isRange := strings.Cut(v, "-")
+	lo, err := time.ParseDuration(strings.TrimSpace(a))
+	if err != nil {
+		return 0, 0, fmt.Errorf("--delay %q: %w", v, err)
+	}
+	hi := lo
+	if isRange {
+		if hi, err = time.ParseDuration(strings.TrimSpace(b)); err != nil {
+			return 0, 0, fmt.Errorf("--delay %q: %w", v, err)
+		}
+	}
+	if lo < 0 || hi < lo {
+		return 0, 0, fmt.Errorf("--delay %q: want MIN-MAX with 0 <= MIN <= MAX", v)
+	}
+	return lo, hi, nil
+}
+
+func transportOptions(g globals, chrome bool) ([]twitg0.Option, error) {
 	switch {
 	case chrome:
 		var iopts []impersonate.Option

@@ -68,6 +68,9 @@ type Session struct {
 	actAs      string      // delegated account id, see SetActAs
 	userID     string      // memoised id of the authenticated account
 	ext        map[any]any // per-account state of other packages, see Ext
+
+	retry              Retry // see WithRetry
+	delayMin, delayMax time.Duration
 }
 
 // Option configures a Session.
@@ -110,6 +113,7 @@ func NewSession(guest bool, opts []Option) (*Session, error) {
 	}
 	s := &Session{
 		guest:     guest,
+		retry:     DefaultRetry,
 		language:  "en-US",
 		userAgent: userAgent,
 		token:     api.Token,
@@ -421,10 +425,11 @@ func (s *Session) EnsureTransaction(ctx context.Context) error {
 	return err
 }
 
-// request sends an API call: transaction id, cookies, JSON decoding and
-// error mapping. The decoded body is a map / slice tree (see jsonutil.go),
-// or a string when the body is not JSON.
-func (s *Session) Request(ctx context.Context, method, rawURL string, o *Call) (any, *Response, error) {
+// request makes one attempt at an API call: transaction id, cookies, JSON
+// decoding and error mapping. The decoded body is a map / slice tree (see
+// internal/jsonx), or a string when the body is not JSON. Request wraps it
+// with the retry policy.
+func (s *Session) request(ctx context.Context, method, rawURL string, o *Call) (any, *Response, error) {
 	if o == nil {
 		o = &Call{}
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sadewadee/twitg0"
 	"github.com/sadewadee/twitg0/internal/fakex"
@@ -111,5 +112,23 @@ func TestUsageErrors(t *testing.T) {
 	}
 	if len(fx.Calls()) != 0 {
 		t.Error("usage errors must not reach x.com")
+	}
+}
+
+func TestParseDelay(t *testing.T) {
+	for in, want := range map[string][2]time.Duration{
+		"2s":         {2 * time.Second, 2 * time.Second},
+		"1s-3s":      {time.Second, 3 * time.Second},
+		"500ms - 1s": {500 * time.Millisecond, time.Second},
+	} {
+		lo, hi, err := parseDelay(in)
+		if err != nil || lo != want[0] || hi != want[1] {
+			t.Errorf("%q: %v %v %v", in, lo, hi, err)
+		}
+	}
+	for _, bad := range []string{"x", "3s-1s", "1s-y"} {
+		if _, _, err := parseDelay(bad); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
 	}
 }

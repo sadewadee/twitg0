@@ -178,6 +178,21 @@ This is an unofficial API. Used carelessly it can get an account locked.
 - Reuse cookies instead of logging in again and again.
 - Go easy on DMs — X watches them closely.
 
+The client helps with the pacing:
+
+```go
+client, _ := twitg0.New(
+    twitg0.WithDelay(1*time.Second, 3*time.Second), // random pause before every call
+    twitg0.WithRetry(twitg0.Retry{
+        Attempts:         3,                // repeat a failed read up to 3 times
+        Backoff:          time.Second,      // 1s, 2s, 4s... with jitter
+        MaxRateLimitWait: 15 * time.Minute, // wait out a 429 if the window resets in time
+    }),
+)
+```
+
+By default a read that hits a server error or a dropped connection is repeated twice, and a 429 comes back at once as `ErrTooManyRequests`. Writes — posting, liking, following, sending — are never repeated after a server error, since they may already have gone through. An expired guest token is renewed on its own. The CLI and `twitg0 serve` take the same settings as `--retries`, `--rate-limit-wait` and `--delay 1s-3s`.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
