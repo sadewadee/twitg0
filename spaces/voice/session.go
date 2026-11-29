@@ -49,6 +49,40 @@ type ConnectOptions struct {
 	// AudioTrack is what a publisher sends: Opus at 48 kHz, e.g. a
 	// webrtc.TrackLocalStaticSample fed with Opus frames.
 	AudioTrack webrtc.TrackLocal
+	// SettingEngine tunes the peer connection, ICE gathering above all:
+	// which interfaces and network types offer candidates. Nil means
+	// DefaultSettingEngine.
+	SettingEngine *webrtc.SettingEngine
+}
+
+// virtualInterfaces are name prefixes of the bridges and veth pairs that
+// container and VM hosts create by the hundred. Their addresses never
+// reach X's gateway, yet every one of them adds candidates whose
+// connectivity checks crowd out the real path until negotiation times out.
+var virtualInterfaces = []string{
+	"docker", "br-", "veth", "virbr", "vnet", "vmnet", "vboxnet", "lxc", "lxdbr", "podman",
+	"cni", "flannel", "cali", "weave", "kube-", "cilium", "vxlan", "genev", "tap",
+}
+
+// DefaultInterfaceFilter keeps an interface for ICE unless its name marks
+// it as a container or VM bridge (docker0, br-*, veth*, virbr*, cni*...).
+func DefaultInterfaceFilter(name string) bool {
+	for _, p := range virtualInterfaces {
+		if strings.HasPrefix(name, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// DefaultSettingEngine gathers IPv4 UDP candidates on the interfaces
+// DefaultInterfaceFilter keeps. Start from it to narrow gathering further
+// on an unusual host, e.g. with SetInterfaceFilter or SetIPFilter.
+func DefaultSettingEngine() *webrtc.SettingEngine {
+	se := &webrtc.SettingEngine{}
+	se.SetInterfaceFilter(DefaultInterfaceFilter)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	return se
 }
 
 // Session is a WebRTC voice session in a Space: speaking (publishing an
@@ -70,6 +104,7 @@ type Session struct {
 	streams     []any
 	seenJSEP    map[string]bool
 	jsepWG      sync.WaitGroup
+	candidates  int // local ICE candidates gathered, for the timeout error
 	connected   chan struct{}
 	failed      chan struct{}
 	negErr      error
@@ -93,8 +128,11 @@ func NewSession(c *twitg0.Client, o SessionOptions) *Session {
 	}
 }
 
-func newPeerConnection(servers []webrtc.ICEServer) (*webrtc.PeerConnection, error) {
-	return webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: servers})
+func newPeerConnection(servers []webrtc.ICEServer, se *webrtc.SettingEngine) (*webrtc.PeerConnection, error) {
+	if se == nil {
+		se = DefaultSettingEngine()
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(*se)).NewPeerConnection(webrtc.Configuration{ICEServers: servers})
 }
 
 // Connect opens the Janus session and negotiates the peer connection. It
@@ -138,7 +176,7 @@ func (s *Session) Connect(ctx context.Context, o ConnectOptions) error {
 		}
 	}
 
-	pc, err := newPeerConnection(o.ICEServers)
+	pc, err := newPeerConnection(o.ICEServers, o.SettingEngine)
 	if err != nil {
 		return err
 	}
@@ -151,6 +189,13 @@ func (s *Session) Connect(ctx context.Context, o ConnectOptions) error {
 		s.mu.Unlock()
 		if s.OnAudioTrack != nil {
 			s.OnAudioTrack(track)
+		}
+	})
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			s.mu.Lock()
+			s.candidates++
+			s.mu.Unlock()
 		}
 	})
 	var once sync.Once
@@ -189,8 +234,13 @@ func (s *Session) Connect(ctx context.Context, o ConnectOptions) error {
 		if o.AsPublisher {
 			role = "publisher"
 		}
+		s.mu.Lock()
+		n := s.candidates
+		s.mu.Unlock()
+		ice := pc.ICEConnectionState()
 		s.Close(context.WithoutCancel(ctx))
-		return fmt.Errorf("%w: %s WebRTC/DTLS negotiation timed out", spaces.ErrSpace, role)
+		return fmt.Errorf("%w: %s WebRTC/DTLS negotiation timed out (%d local ICE candidates gathered, ICE state %s; "+
+			"on a host with many interfaces narrow gathering with ConnectOptions.SettingEngine)", spaces.ErrSpace, role, n, ice)
 	case <-ctx.Done():
 		s.Close(context.WithoutCancel(ctx))
 		return ctx.Err()

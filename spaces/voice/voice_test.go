@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/sadewadee/twitg0"
@@ -19,6 +20,17 @@ import (
 )
 
 const gw = "https://janus.test/janus"
+
+// loopback pins ICE to the loopback interface, so the tests negotiate the
+// same way whatever the host's network looks like.
+func loopback() *webrtc.SettingEngine {
+	se := &webrtc.SettingEngine{}
+	se.SetInterfaceFilter(func(name string) bool { return name == "lo" })
+	se.SetIncludeLoopbackCandidate(true)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	return se
+}
 
 // gateway is a fake Janus videoroom gateway whose media side is a real
 // pion peer connection, so the sessions negotiate for real over loopback.
@@ -64,7 +76,7 @@ func newGateway(t *testing.T, fx *fakex.X) *gateway {
 func (g *gateway) push(ev map[string]any) { g.events <- ev }
 
 func (g *gateway) newPC() *webrtc.PeerConnection {
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(*loopback())).NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -222,7 +234,7 @@ func TestPublisherSession(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	go feed(track, stop)
-	if err := sess.Connect(ctx, ConnectOptions{AsPublisher: true, CreateRoom: true, AudioTrack: track}); err != nil {
+	if err := sess.Connect(ctx, ConnectOptions{AsPublisher: true, CreateRoom: true, AudioTrack: track, SettingEngine: loopback()}); err != nil {
 		t.Fatal(err)
 	}
 	defer sess.Close(ctx)
@@ -280,7 +292,7 @@ func TestListenerSession(t *testing.T) {
 	got := make(chan *webrtc.TrackRemote, 1)
 	sess := NewSession(c, SessionOptions{JanusURL: gw, VidManToken: "JWT", RoomID: "room1",
 		OnAudioTrack: func(tr *webrtc.TrackRemote) { got <- tr }})
-	if err := sess.Connect(ctx, ConnectOptions{}); err != nil {
+	if err := sess.Connect(ctx, ConnectOptions{SettingEngine: loopback()}); err != nil {
 		t.Fatal(err)
 	}
 	defer sess.Close(ctx)
@@ -313,15 +325,16 @@ func TestConnectTimesOut(t *testing.T) {
 	})
 	_ = g
 	sess := NewSession(c, SessionOptions{JanusURL: gw, VidManToken: "JWT"})
-	err := sess.Connect(context.Background(), ConnectOptions{})
+	err := sess.Connect(context.Background(), ConnectOptions{SettingEngine: loopback()})
 	if !errors.Is(err, spaces.ErrSpace) || !strings.Contains(err.Error(), "no active audio publisher") {
 		t.Fatalf("want no publisher, got %v", err)
 	}
 	sess.Close(context.Background())
 
 	sess = NewSession(c, SessionOptions{JanusURL: gw, VidManToken: "JWT"})
-	err = sess.Connect(context.Background(), ConnectOptions{Streams: []any{map[string]any{"feed_id": 5}}})
-	if !errors.Is(err, spaces.ErrSpace) || !strings.Contains(err.Error(), "listener WebRTC/DTLS negotiation timed out") {
+	err = sess.Connect(context.Background(), ConnectOptions{Streams: []any{map[string]any{"feed_id": 5}}, SettingEngine: loopback()})
+	if !errors.Is(err, spaces.ErrSpace) || !strings.Contains(err.Error(), "listener WebRTC/DTLS negotiation timed out") ||
+		!strings.Contains(err.Error(), "local ICE candidates gathered") {
 		t.Fatalf("want timeout, got %v", err)
 	}
 }
@@ -412,11 +425,11 @@ func TestSpeak(t *testing.T) {
 	newGateway(t, fx)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := Speak(ctx, sp, testSpace, SpeakOptions{}); !errors.Is(err, spaces.ErrSpace) {
+	if _, err := Speak(ctx, sp, testSpace, SpeakOptions{SettingEngine: loopback()}); !errors.Is(err, spaces.ErrSpace) {
 		t.Fatalf("no track: %v", err)
 	}
 	track := opusTrack(t)
-	sess, err := Speak(ctx, sp, testSpace, SpeakOptions{OnAudioTrack: func(*Session) webrtc.TrackLocal { return track }})
+	sess, err := Speak(ctx, sp, testSpace, SpeakOptions{OnAudioTrack: func(*Session) webrtc.TrackLocal { return track }, SettingEngine: loopback()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +457,7 @@ func TestHost(t *testing.T) {
 	if _, err := Host(ctx, sp, created, HostOptions{}); !errors.Is(err, spaces.ErrSpace) {
 		t.Fatalf("no track: %v", err)
 	}
-	sess, err := Host(ctx, sp, created, HostOptions{AudioTrack: opusTrack(t), PublishExtra: map[string]any{"locale": "en"}})
+	sess, err := Host(ctx, sp, created, HostOptions{AudioTrack: opusTrack(t), PublishExtra: map[string]any{"locale": "en"}, SettingEngine: loopback()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +482,7 @@ func TestListen(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	got := make(chan *webrtc.TrackRemote, 1)
-	sess, err := Listen(ctx, sp, testSpace, ListenOptions{OnAudioTrack: func(tr *webrtc.TrackRemote) { got <- tr }})
+	sess, err := Listen(ctx, sp, testSpace, ListenOptions{OnAudioTrack: func(tr *webrtc.TrackRemote) { got <- tr }, SettingEngine: loopback()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,5 +497,20 @@ func TestListen(t *testing.T) {
 	fx.On("/api/v1/audiospace/join", `{}`)
 	if _, err := Listen(ctx, sp, testSpace, ListenOptions{Attempts: 1}); !errors.Is(err, spaces.ErrSpace) || !strings.Contains(err.Error(), "no session_uuid") {
 		t.Fatalf("want no session_uuid, got %v", err)
+	}
+}
+
+func TestDefaultInterfaceFilter(t *testing.T) {
+	for name, keep := range map[string]bool{
+		"eth0": true, "en0": true, "wlan0": true, "wg0": true, "tun0": true, "ens5": true,
+		"docker0": false, "br-1a2b3c": false, "veth9f8e": false, "virbr0": false, "cni0": false,
+		"flannel.1": false, "cali123": false, "vxlan.calico": false, "kube-ipvs0": false, "lxdbr0": false,
+	} {
+		if DefaultInterfaceFilter(name) != keep {
+			t.Errorf("DefaultInterfaceFilter(%q) = %v", name, !keep)
+		}
+	}
+	if DefaultSettingEngine() == nil {
+		t.Fatal("no default engine")
 	}
 }
