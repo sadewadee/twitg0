@@ -1,104 +1,21 @@
 package twitg0
 
-import "context"
+import "github.com/sadewadee/twitg0/internal/core"
 
 // Result is one page of items plus the means to fetch the pages around it.
 //
-// Paginate with Next, not by feeding NextCursor back into the method. X
+// Paginate with Next, not by feeding NextCursor back into the call. X
 // ignores count on most endpoints and hands back far more than was asked
 // for; the surplus is buffered here and served by Next before another
-// request goes out. NextCursor already points past that surplus, so calling
-// the method again with it skips every buffered item.
+// request goes out. NextCursor already points past that surplus, so making
+// the call again with it skips every buffered item.
 //
 // Stop on an empty page, not on an empty cursor: X hands a cursor back on an
 // empty page too.
 //
-//	page, err := client.SearchTweet(ctx, "golang", twitg0.SearchLatest, 20, "")
+//	page, err := search.Tweets(ctx, client, "golang", search.Latest, 20, "")
 //	for err == nil && len(page.Items) > 0 {
 //	    ...
 //	    page, err = page.Next(ctx)
 //	}
-type Result[T any] struct {
-	Items          []T
-	NextCursor     string
-	PreviousCursor string
-
-	fetchNext func(ctx context.Context) (*Result[T], error)
-	fetchPrev func(ctx context.Context) (*Result[T], error)
-	overflow  []T
-	pageSize  int
-}
-
-type pageFunc[T any] func(ctx context.Context, cursor string) (*Result[T], error)
-
-// newResult builds a page. fetch is called with NextCursor / PreviousCursor
-// to get the neighbouring pages; items beyond count are kept for Next.
-func newResult[T any](items []T, count int, next, prev string, fetch pageFunc[T]) *Result[T] {
-	head, tail := limited(items, count)
-	r := &Result[T]{Items: head, NextCursor: next, PreviousCursor: prev, overflow: tail, pageSize: count}
-	if r.pageSize <= 0 {
-		r.pageSize = len(head)
-	}
-	if fetch != nil {
-		if next != "" {
-			r.fetchNext = func(ctx context.Context) (*Result[T], error) { return fetch(ctx, next) }
-		}
-		if prev != "" {
-			r.fetchPrev = func(ctx context.Context) (*Result[T], error) { return fetch(ctx, prev) }
-		}
-	}
-	return r
-}
-
-func emptyResult[T any]() *Result[T] { return &Result[T]{} }
-
-// Len is the number of items on this page.
-func (r *Result[T]) Len() int { return len(r.Items) }
-
-// Next returns the following page: buffered surplus first, then the network.
-// It returns an empty page when there is nothing more.
-func (r *Result[T]) Next(ctx context.Context) (*Result[T], error) {
-	if len(r.overflow) > 0 {
-		head, tail := limited(r.overflow, r.pageSize)
-		return &Result[T]{
-			Items: head, NextCursor: r.NextCursor, PreviousCursor: r.PreviousCursor,
-			fetchNext: r.fetchNext, fetchPrev: r.fetchPrev, overflow: tail, pageSize: r.pageSize,
-		}, nil
-	}
-	if r.fetchNext == nil {
-		return emptyResult[T](), nil
-	}
-	return r.fetchNext(ctx)
-}
-
-// Previous returns the preceding page, or an empty page when there is none.
-func (r *Result[T]) Previous(ctx context.Context) (*Result[T], error) {
-	if r.fetchPrev == nil {
-		return emptyResult[T](), nil
-	}
-	return r.fetchPrev(ctx)
-}
-
-// All walks every page starting at r and calls yield for each item until it
-// returns false or the pages run out. Usable as a range-over-func iterator:
-//
-//	for tweet, err := range page.All(ctx) { ... }
-func (r *Result[T]) All(ctx context.Context) func(yield func(T, error) bool) {
-	return func(yield func(T, error) bool) {
-		page := r
-		for len(page.Items) > 0 {
-			for _, it := range page.Items {
-				if !yield(it, nil) {
-					return
-				}
-			}
-			next, err := page.Next(ctx)
-			if err != nil {
-				var zero T
-				yield(zero, err)
-				return
-			}
-			page = next
-		}
-	}
-}
+type Result[T any] = core.Result[T]

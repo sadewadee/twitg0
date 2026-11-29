@@ -1,117 +1,83 @@
-// Package twitg0 is an X (Twitter) client that talks to the same internal
-// API the web app uses - no API key required. It is a Go port of twifork
-// (itself a maintained fork of twikit).
-//
-// Authenticate with cookies exported from a browser session; X has retired
-// the password login flow for plain HTTP clients.
-//
-//	client, _ := twitg0.New()
-//	client.SetCookies(map[string]string{"auth_token": "...", "ct0": "..."})
-//	tweets, err := client.SearchTweet(ctx, "golang", twitg0.SearchLatest, 20, "")
 package twitg0
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
+
+	"github.com/sadewadee/twitg0/internal/api"
+	"github.com/sadewadee/twitg0/internal/core"
 )
 
-// Client is a logged-in X client. It is safe for concurrent use.
-type Client struct {
-	*session
+// Domain is the host the client talks to.
+const Domain = api.Domain
 
-	userID string  // memoised id of the authenticated account
-	actAs  string  // delegated account id, see SetDelegateAccount
-	spaces *Spaces // lazily built by Spaces()
+// Token is the public bearer token of the x.com web client.
+const Token = api.Token
+
+func init() {
+	core.Register(func(c any) *core.Session {
+		if cl, ok := c.(*Client); ok && cl != nil {
+			return cl.s
+		}
+		return nil
+	})
+}
+
+// Client is an X client, logged in with cookies (New) or a guest (NewGuest).
+// It is safe for concurrent use.
+type Client struct {
+	s *core.Session
 }
 
 // New returns a Client. Call SetCookies or LoadCookies before making
 // requests.
 func New(opts ...Option) (*Client, error) {
-	s, err := newSession(defaultUserAgent, false, opts)
+	s, err := core.NewSession(false, opts)
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{session: s}
-	s.loggedIn = true
-	s.baseHeaders = c.headers
-	return c, nil
+	return &Client{s: s}, nil
 }
 
-// headers are the base headers for API requests.
-func (c *Client) headers() http.Header {
-	h := http.Header{}
-	h.Set("Authorization", "Bearer "+c.token)
-	h.Set("Content-Type", "application/json")
-	h.Set("X-Twitter-Auth-Type", "OAuth2Session")
-	h.Set("X-Twitter-Active-User", "yes")
-	h.Set("Referer", "https://"+Domain+"/")
-	h.Set("User-Agent", c.userAgent)
-	if c.language != "" {
-		h.Set("Accept-Language", c.language)
-		h.Set("X-Twitter-Client-Language", c.language)
+// NewGuest returns a Client that talks to X without an account. It can read
+// public profiles and tweets; everything else needs cookies. Call Activate
+// before making requests.
+//
+//	guest, _ := twitg0.NewGuest()
+//	if err := guest.Activate(ctx); err != nil { ... }
+//	user, err := users.GetByScreenName(ctx, guest, "golang")
+func NewGuest(opts ...Option) (*Client, error) {
+	s, err := core.NewSession(true, opts)
+	if err != nil {
+		return nil, err
 	}
-	if ct0 := c.cookie("ct0"); ct0 != "" {
-		h.Set("X-Csrf-Token", ct0)
-	}
-	c.mu.Lock()
-	actAs := c.actAs
-	c.mu.Unlock()
-	if actAs != "" {
-		h.Set("X-Act-As-User-Id", actAs)
-	}
-	return h
+	return &Client{s: s}, nil
 }
 
-// formHeaders are the base headers with a urlencoded content type, for the
-// v1.1 endpoints that take a form body.
-func (c *Client) formHeaders() http.Header {
-	h := c.headers()
-	h.Set("Content-Type", "application/x-www-form-urlencoded")
-	return h
-}
+// IsGuest reports whether the client was made with NewGuest.
+func (c *Client) IsGuest() bool { return c.s.IsGuest() }
+
+// Activate obtains a guest token for a guest client. Tokens expire after a
+// few hours; call Activate again when requests start failing with
+// ErrForbidden.
+func (c *Client) Activate(ctx context.Context) error { return c.s.Activate(ctx) }
+
+// GuestToken is the token obtained by Activate, or "".
+func (c *Client) GuestToken() string { return c.s.GuestToken() }
 
 // Cookies returns a copy of the session cookies.
-func (c *Client) Cookies() map[string]string { return c.cookieSnapshot() }
+func (c *Client) Cookies() map[string]string { return c.s.Cookies() }
 
 // SetCookies adds cookies to the session; auth_token and ct0 are enough to
 // authenticate. Existing cookies with other names are kept - use
 // ClearCookies first when switching accounts.
-func (c *Client) SetCookies(cookies map[string]string) {
-	for k, v := range cookies {
-		c.setCookie(k, v)
-	}
-	// Without a ct0 the first write request answers 403 code 353. X also
-	// validates the shape: a self-generated value only passes at exactly
-	// 32 hex characters.
-	if c.cookie("ct0") == "" {
-		b := make([]byte, 16)
-		_, _ = rand.Read(b)
-		c.setCookie("ct0", hex.EncodeToString(b))
-	}
-	// The memoised account and the transaction keys both belong to the
-	// previous session.
-	c.mu.Lock()
-	c.userID = ""
-	c.spaces = nil
-	c.mu.Unlock()
-	c.tx.Reset()
-}
+func (c *Client) SetCookies(cookies map[string]string) { c.s.SetCookies(cookies) }
 
 // ClearCookies drops every cookie, logging the client out locally.
-func (c *Client) ClearCookies() {
-	c.restoreCookies(nil)
-	c.mu.Lock()
-	c.userID = ""
-	c.spaces = nil
-	c.mu.Unlock()
-	c.tx.Reset()
-}
+func (c *Client) ClearCookies() { c.s.ClearCookies() }
 
 // SaveCookies writes the cookies to path as a JSON object.
 func (c *Client) SaveCookies(path string) error {
@@ -140,10 +106,19 @@ func (c *Client) LoadCookies(path string) error {
 
 // ParseCookies decodes a cookie export: a flat JSON object or a list of
 // {"name": ..., "value": ...} objects.
+//
+// A session file written by SaveSession is accepted too; its cookies are
+// returned.
 func ParseCookies(data []byte) (map[string]string, error) {
 	var flat map[string]string
 	if err := json.Unmarshal(data, &flat); err == nil {
 		return flat, nil
+	}
+	var st struct {
+		Cookies map[string]string `json:"cookies"`
+	}
+	if err := json.Unmarshal(data, &st); err == nil && st.Cookies != nil {
+		return st.Cookies, nil
 	}
 	var list []struct {
 		Name  string `json:"name"`
@@ -164,62 +139,44 @@ func ParseCookies(data []byte) (map[string]string, error) {
 // SetDelegateAccount makes the client act as another account it has
 // delegate access to; pass "" to clear. X only honours delegation on part
 // of its API - endpoints that refuse it answer 403 with code 90.
-func (c *Client) SetDelegateAccount(userID string) {
-	c.mu.Lock()
-	c.actAs = userID
-	c.mu.Unlock()
-}
+func (c *Client) SetDelegateAccount(userID string) { c.s.SetActAs(userID) }
 
 // UserID returns the id of the authenticated account.
-func (c *Client) UserID(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	id := c.userID
-	c.mu.Unlock()
-	if id != "" {
-		return id, nil
-	}
-	data, _, err := c.get(ctx, v11Settings, nil)
-	if err != nil {
-		return "", err
-	}
-	u, err := c.GetUserByScreenName(ctx, getStr(data, "screen_name"))
-	if err != nil {
-		return "", err
-	}
-	c.mu.Lock()
-	c.userID = u.ID
-	c.mu.Unlock()
-	return u.ID, nil
-}
-
-// Me returns the authenticated account.
-func (c *Client) Me(ctx context.Context) (*User, error) {
-	id, err := c.UserID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.GetUserByID(ctx, id)
-}
+func (c *Client) UserID(ctx context.Context) (string, error) { return c.s.UserID(ctx) }
 
 // IsLoggedIn reports whether X still accepts the session cookies. A locked
 // or suspended account reads false as well. Transport failures are returned
 // as errors, since they say nothing about the session.
-func (c *Client) IsLoggedIn(ctx context.Context) (bool, error) {
-	data, _, err := c.get(ctx, v11Settings, nil)
-	if err != nil {
-		for _, kind := range []error{ErrUnauthorized, ErrForbidden, ErrAccountLocked, ErrAccountSuspended, ErrClientTransaction} {
-			if errors.Is(err, kind) {
-				return false, nil
-			}
-		}
-		return false, err
-	}
-	// A 200 that is not JSON is a Cloudflare interstitial, most often.
-	return getStr(data, "screen_name") != "", nil
-}
+func (c *Client) IsLoggedIn(ctx context.Context) (bool, error) { return c.s.IsLoggedIn(ctx) }
 
 // Logout ends the session on X's side.
-func (c *Client) Logout(ctx context.Context) error {
-	_, _, err := c.post(ctx, v11AccountLogout, nil)
-	return err
-}
+func (c *Client) Logout(ctx context.Context) error { return c.s.Logout(ctx) }
+
+// RefreshTransaction forces the x-client-transaction-id handshake to run
+// again on the next request. The keys behind that header come from an app
+// bundle X rotates every few days; a long-running process that starts
+// seeing sporadic 404s should call this.
+func (c *Client) RefreshTransaction() { c.s.RefreshTransaction() }
+
+// Proxy returns the proxy URL the client was configured with, or "".
+func (c *Client) Proxy() string { return c.s.Proxy() }
+
+// SetProxy switches the proxy for subsequent requests; "" goes direct
+// (still honouring HTTPS_PROXY from the environment). It fails when the
+// client was given its own transport with WithHTTPClient - configure the
+// proxy on that transport instead.
+func (c *Client) SetProxy(proxyURL string) error { return c.s.SetProxy(proxyURL) }
+
+// RateLimitRemaining is the number of requests left in the current window,
+// as reported by the last response. ok is false when X did not say.
+func (c *Client) RateLimitRemaining() (n int, ok bool) { return c.s.RateLimitRemaining() }
+
+// RateLimitReset is the unix time at which the current window resets, as
+// reported by the last response.
+func (c *Client) RateLimitReset() (unix int, ok bool) { return c.s.RateLimitReset() }
+
+// Unlock unlocks a locked account by solving the captcha on
+// x.com/account/access with the solver set by captcha.Use. Without one it
+// returns ErrNoCaptchaSolver. With a solver set, a call answered "account
+// locked" unlocks the account on its own and is made again.
+func (c *Client) Unlock(ctx context.Context) error { return c.s.Unlock(ctx) }
