@@ -161,7 +161,7 @@ func TestGetUserTweetsEdges(t *testing.T) {
 	c, fx := newTestClient(t)
 	ctx := context.Background()
 
-	// The type is matched case-insensitively, like the Python original.
+	// The type is matched case-insensitively.
 	fx.on("/Likes?", timelineUserJSON(timelineAddEntriesJSON(tweetReadEntryJSON("tweet-1", tweetReadItemContentJSON("1", "X", "Tweet")))))
 	page, err := (&User{ID: "U", client: c}).GetTweets(ctx, "likes", 20)
 	if err != nil || tweetReadIDs(page.Items) != "1" || page.NextCursor != "" {

@@ -120,7 +120,7 @@ func newSession(userAgent string, loggedOut bool, opts []Option) (*session, erro
 // newDefaultHTTP builds the client's own transport.
 func newDefaultHTTP(proxyURL string) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	// HTTP/1.1 only, like httpx in the Python original. X's Cloudflare
+	// HTTP/1.1 only. X's Cloudflare
 	// rules recognise Go's HTTP/2 fingerprint (SETTINGS, window size,
 	// pseudo-header order) and answer 403 with an HTML page on some paths -
 	// measured on UserByRestId: blocked over h2, fine over h1. A
@@ -302,9 +302,9 @@ func (s *session) send(ctx context.Context, method, rawURL string, header http.H
 		for k, v := range header {
 			req.Header[k] = append([]string(nil), v...)
 		}
-		// The headers httpx adds to every request in the Python original;
-		// a request without them is one more thing that sets a client
-		// apart from the one X's edge has always seen.
+		// Accept / Accept-Encoding / Connection on every request: a request
+		// without them is one more thing that sets a client apart from the
+		// ones X's edge usually sees.
 		for k, v := range defaultHeaders {
 			if req.Header.Get(k) == "" {
 				req.Header.Set(k, v)

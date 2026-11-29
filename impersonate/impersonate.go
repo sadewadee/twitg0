@@ -2,8 +2,7 @@
 // browser on the wire, for use with twitg0.WithHTTPClient.
 //
 // Some X edges answer 403 with a Cloudflare page to clients that are not
-// browsers at the TLS layer - Go's own client among them. This package is
-// the counterpart of twifork's `impersonate=` option (curl_cffi): it
+// browsers at the TLS layer - Go's own client among them. This package
 // reproduces a browser's TLS ClientHello and its HTTP/2 fingerprint
 // (SETTINGS, window size, pseudo-header order).
 //
@@ -79,8 +78,7 @@ func Firefox(opts ...Option) (*Client, error) { return newClient(profiles.Firefo
 func Safari(opts ...Option) (*Client, error) { return newClient(profiles.Safari_IOS_18_5, opts) }
 
 // New returns a Client that impersonates the named browser build. Names
-// are accepted both the curl_cffi way ("chrome124", as passed to twifork's
-// impersonate=) and with an underscore ("chrome_124"); Profiles lists them.
+// are accepted both the curl_cffi way ("chrome124") and with an underscore ("chrome_124"); Profiles lists them.
 func New(profile string, opts ...Option) (*Client, error) {
 	p, ok := lookup(profile)
 	if !ok {

@@ -142,7 +142,7 @@ func firstNonEmpty(vals ...string) string {
 //
 // Go maps do not preserve JSON key order, so "first" among sibling keys is
 // not the document's first. Callers only rely on it where the key is unique
-// along the path, which is how the Python original was used too.
+// along the path.
 func findAll(v any, key string, one bool) []any {
 	var out []any
 	var rec func(any) bool

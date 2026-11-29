@@ -129,7 +129,7 @@ func TestDefaultHeadersAndDecoding(t *testing.T) {
 	}
 	h := fx.last("UserByScreenName").Header
 	if h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "gzip, deflate" || h.Get("Connection") != "keep-alive" {
-		t.Errorf("httpx default headers missing: %v", h)
+		t.Errorf("default headers missing: %v", h)
 	}
 }
 

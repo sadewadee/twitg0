@@ -1,6 +1,5 @@
 // Package twitg0 is an X (Twitter) client that talks to the same internal
-// API the web app uses - no API key required. It is a Go port of twifork
-// (itself a maintained fork of twikit).
+// API the web app uses - no API key required.
 //
 // Authenticate with cookies exported from a browser session; X has retired
 // the password login flow for plain HTTP clients.
