@@ -27,6 +27,10 @@ go get github.com/sadewadee/twitg0
 
 Go 1.24+. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
 
+## Versioning
+
+Releases follow [semantic versioning](https://semver.org). While the major version is 0 the API is still settling: a minor bump (`v0.2.0`) may change signatures, a patch bump (`v0.1.1`) only fixes. Pin a version with `go get github.com/sadewadee/twitg0@v0.1.0`.
+
 ## Why Go
 
 - **One static binary.** No Python runtime, no virtualenv, no `lxml` wheels on the server.
