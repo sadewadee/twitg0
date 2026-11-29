@@ -33,12 +33,12 @@ jobs:
             echo "::error::$TAG is not a semantic version (vMAJOR.MINOR.PATCH)"; exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: stable
 
