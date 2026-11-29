@@ -1,19 +1,31 @@
 name: Release
 
+# Two ways to cut a release, both run the same checks and attach the same
+# CLI binaries (cmd/twitg0) for Linux, macOS and Windows on amd64 and arm64:
+#   - push a tag:                  git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+#   - publish a release on GitHub: Releases -> Draft a new release -> new tag v0.1.0
 on:
   push:
     tags: ["v*.*.*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
+
+# Publishing a release from the web UI creates its tag too; both events then
+# fire for the same version, and only one run should do the work at a time.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - name: Check the tag is a semantic version
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           # vMAJOR.MINOR.PATCH with an optional -prerelease and +build, per semver.org
           re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$'
@@ -23,6 +35,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
@@ -34,17 +47,42 @@ jobs:
           go vet ./...
           go test -race -count=1 ./...
 
-      - name: Create GitHub release
+      - name: Build the CLI for every platform
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            name="twitg0_${TAG}_${os}_${arch}"
+            bin=twitg0; [ "$os" = windows ] && bin=twitg0.exe
+            mkdir -p "dist/$name"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch \
+              go build -trimpath -ldflags "-s -w -X main.version=$TAG" -o "dist/$name/$bin" ./cmd/twitg0
+            cp LICENSE README.md "dist/$name/"
+            if [ "$os" = windows ]; then
+              (cd dist && zip -qr "$name.zip" "$name")
+            else
+              tar -C dist -czf "dist/$name.tar.gz" "$name"
+            fi
+          done
+          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt && cat checksums.txt)
+
+      - name: Create the GitHub release unless it exists
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists (published from the web UI); leaving it as is."
+            exit 0
+          fi
           flags=""
           case "$TAG" in *-*) flags="--prerelease" ;; esac
           gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes $flags
 
-      - name: Announce the version to the Go module proxy
+      - name: Attach the binaries
         env:
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
+
+      - name: Announce the version to the Go module proxy
         run: |
           curl -fsS "https://proxy.golang.org/github.com/${GITHUB_REPOSITORY,,}/@v/${TAG}.info"
