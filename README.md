@@ -19,6 +19,10 @@ for err == nil && page.Len() > 0 {
 }
 ```
 
+## Documentation
+
+Guides in [`docs/`](docs/README.md): [getting started](docs/getting-started.md), [sessions and accounts](docs/sessions-and-accounts.md), [best practices](docs/best-practices.md), [errors](docs/errors.md), [REST API](docs/rest-api.md), [command line](docs/cli.md), [transport](docs/transport.md). API reference on [pkg.go.dev](https://pkg.go.dev/github.com/sadewadee/twitg0).
+
 ## Install
 
 ```bash

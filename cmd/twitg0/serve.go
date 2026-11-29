@@ -53,7 +53,7 @@ type server struct {
 
 // errNeedsLogin is returned for calls X only answers for a logged-in
 // account when the server runs as a guest.
-var errNeedsLogin = errors.New("this call needs a logged-in session: start the server with --cookies")
+var errNeedsLogin = errors.New("this call needs a logged-in session: start the server with --account, --session or --cookies")
 
 // badRequest is a problem with the request's own parameters.
 type badRequest struct{ msg string }

@@ -137,7 +137,7 @@ paths:
       tags: [search]
       operationId: searchTweets
       summary: Search tweets
-      description: Needs a server started with `--cookies`; a guest server answers 403.
+      description: Needs a server started with a logged-in account (`--account`, `--session` or `--cookies`); a guest server answers 403.
       parameters:
         - $ref: "#/components/parameters/Query"
         - name: product
@@ -176,7 +176,7 @@ paths:
       tags: [search]
       operationId: searchUsers
       summary: Search accounts
-      description: Needs a server started with `--cookies`; a guest server answers 403.
+      description: Needs a server started with a logged-in account (`--account`, `--session` or `--cookies`); a guest server answers 403.
       parameters:
         - $ref: "#/components/parameters/Query"
         - $ref: "#/components/parameters/Count"
