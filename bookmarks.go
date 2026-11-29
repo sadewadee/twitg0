@@ -70,7 +70,7 @@ func (c *Client) DeleteBookmark(ctx context.Context, tweetID string) error {
 // content of one bookmark folder when folderID is not empty. A count of 0
 // asks for 20.
 func (c *Client) GetBookmarks(ctx context.Context, folderID string, count int, cursor string) (*Result[*Tweet], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"count": count, "includePromotedContent": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -180,15 +180,6 @@ func (c *Client) CreateBookmarkFolder(ctx context.Context, name string) (*Bookma
 }
 
 // --- helpers shared by the bookmarks / lists / communities / relations files ("blc") ---
-
-// blcCount applies a default page size: a count that was not given (<= 0)
-// becomes def.
-func blcCount(count, def int) int {
-	if count <= 0 {
-		return def
-	}
-	return count
-}
 
 // blcPost sends a GraphQL mutation whose answer carries nothing worth
 // returning. Only the request itself can fail: a 200 answer is success even

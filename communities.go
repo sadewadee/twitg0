@@ -348,7 +348,7 @@ func (c *Client) GetCommunity(ctx context.Context, communityID string) (*Communi
 // GetCommunityTweets retrieves the tweets of one tab of a community; a count
 // of 0 asks for 40.
 func (c *Client) GetCommunityTweets(ctx context.Context, communityID string, tweetType CommunityTweetType, count int, cursor string) (*Result[*Tweet], error) {
-	count = blcCount(count, 40)
+	count = countOr(count, 40)
 	v := vars{"communityId": communityID, "count": count, "withCommunity": true}
 	endpoint := gqlCommunityTweetsTimeline
 	switch tweetType {
@@ -389,7 +389,7 @@ func (c *Client) GetCommunityTweets(ctx context.Context, communityID string, twe
 // authenticated account has joined; a count of 0 asks for 20. Every tweet
 // has its Community.
 func (c *Client) GetCommunitiesTimeline(ctx context.Context, count int, cursor string) (*Result[*Tweet], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"count": count, "withCommunity": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -457,7 +457,7 @@ func (c *Client) RequestToJoinCommunity(ctx context.Context, communityID, answer
 // communityUsers retrieves one page of a community's member slice; a count
 // of 0 asks for 20.
 func (c *Client) communityUsers(ctx context.Context, endpoint, communityID string, count int, cursor string) (*Result[*CommunityMember], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"communityId": communityID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -496,7 +496,7 @@ func (c *Client) GetCommunityModerators(ctx context.Context, communityID string,
 // SearchCommunityTweet searches tweets in a community; a count of 0 asks for
 // 20.
 func (c *Client) SearchCommunityTweet(ctx context.Context, communityID, query string, count int, cursor string) (*Result[*Tweet], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{
 		"count":                    count,
 		"query":                    query,

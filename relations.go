@@ -71,7 +71,7 @@ func (c *Client) UnmuteUser(ctx context.Context, userID string) (*User, error) {
 // following, subscriptions, or - with an empty userID - the logged in
 // account's muted / blocked accounts. A count of 0 asks for 20.
 func (c *Client) relationsTimeline(ctx context.Context, endpoint, userID string, count int, cursor string) (*Result[*User], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"count": count, "includePromotedContent": false}
 	if userID != "" {
 		v["userId"] = userID
@@ -179,7 +179,7 @@ func (c *Client) GetLatestFriends(ctx context.Context, userID, screenName string
 		}
 		userID = u.ID
 	}
-	return c.relationsTimeline(ctx, gqlFollowing, userID, blcCount(count, 200), cursor)
+	return c.relationsTimeline(ctx, gqlFollowing, userID, countOr(count, 200), cursor)
 }
 
 // relationsV11Query builds the query of the cursored v1.1 friendship
@@ -212,7 +212,7 @@ func relationsV11Cursor(resp any, key string) string {
 // either userID or screenName (neither reads the logged in account); a
 // count of 0 asks for 200, the maximum.
 func (c *Client) GetLatestFollowers(ctx context.Context, userID, screenName string, count int, cursor string) (*Result[*User], error) {
-	count = blcCount(count, 200)
+	count = countOr(count, 200)
 	resp, _, err := c.get(ctx, v11FollowersList, &call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -232,7 +232,7 @@ func (c *Client) GetLatestFollowers(ctx context.Context, userID, screenName stri
 // relationsIDs reads one page of a v1.1 id list. The ids are strings like
 // every other id of the package, although X sends them as numbers.
 func (c *Client) relationsIDs(ctx context.Context, endpoint, userID, screenName string, count int, cursor string) (*Result[string], error) {
-	count = blcCount(count, 5000)
+	count = countOr(count, 5000)
 	resp, _, err := c.get(ctx, endpoint, &call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -259,7 +259,7 @@ func (c *Client) GetFriendsIDs(ctx context.Context, userID, screenName string, c
 // logged in account's own lists, this reads anybody's public ones. A count
 // of 0 asks for 100.
 func (c *Client) GetUserLists(ctx context.Context, userID string, count int, cursor string) (*Result[*List], error) {
-	count = blcCount(count, 100)
+	count = countOr(count, 100)
 	v := vars{"userId": userID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor

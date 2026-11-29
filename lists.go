@@ -279,7 +279,7 @@ func (c *Client) listMemberResult(resp any) (*List, error) {
 // GetLists retrieves the lists the authenticated account owns or follows. A
 // count of 0 asks for 100.
 func (c *Client) GetLists(ctx context.Context, count int, cursor string) (*Result[*List], error) {
-	count = blcCount(count, 100)
+	count = countOr(count, 100)
 	v := vars{"count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -350,7 +350,7 @@ func (c *Client) GetList(ctx context.Context, listID string) (*List, error) {
 // asks for 20. A response without a timeline - what X sends for a list that
 // does not exist - is an error on every page, the first or a later one.
 func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cursor string) (*Result[*Tweet], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"listId": listID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -391,7 +391,7 @@ func (c *Client) GetListTweets(ctx context.Context, listID string, count int, cu
 
 // listUsers retrieves one page of the users attached to a list.
 func (c *Client) listUsers(ctx context.Context, endpoint, listID string, count int, cursor string) (*Result[*User], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	v := vars{"listId": listID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -434,7 +434,7 @@ func (c *Client) GetListSubscribers(ctx context.Context, listID string, count in
 
 // SearchList searches lists; a count of 0 asks for 20.
 func (c *Client) SearchList(ctx context.Context, query string, count int, cursor string) (*Result[*List], error) {
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	resp, err := c.searchTimeline(ctx, query, "Lists", count, cursor)
 	if err != nil {
 		return nil, err

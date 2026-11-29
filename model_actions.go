@@ -67,9 +67,7 @@ func (u *User) userList(ctx context.Context, count int, do func(*Client, context
 	if err != nil {
 		return nil, err
 	}
-	if count <= 0 {
-		count = userListCount
-	}
+	count = countOr(count, userListCount)
 	return do(c, ctx, u.ID, count, "")
 }
 

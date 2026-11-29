@@ -275,3 +275,12 @@ func findEntryByType(entries []any, typ string) map[string]any {
 	}
 	return nil
 }
+
+// countOr applies a page-size default: Go has no default arguments, so a
+// count <= 0 means "what twifork would send".
+func countOr(count, def int) int {
+	if count <= 0 {
+		return def
+	}
+	return count
+}

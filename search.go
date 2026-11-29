@@ -47,9 +47,7 @@ func (c *Client) searchTimeline(ctx context.Context, query, product string, coun
 // page and use Result.Next for the following ones.
 func (c *Client) SearchTweet(ctx context.Context, query string, product SearchProduct, count int, cursor string) (*Result[*Tweet], error) {
 	product = SearchProduct(searchCapitalize(string(product)))
-	if count <= 0 {
-		count = searchDefaultCount
-	}
+	count = countOr(count, searchDefaultCount)
 	resp, err := c.searchTimeline(ctx, query, string(product), count, cursor)
 	if err != nil {
 		return nil, err
@@ -127,9 +125,7 @@ func searchUserResult(entry any) map[string]any {
 // SearchUser searches accounts. A count of 0 asks for 20; pass "" as cursor
 // for the first page and use Result.Next for the following ones.
 func (c *Client) SearchUser(ctx context.Context, query string, count int, cursor string) (*Result[*User], error) {
-	if count <= 0 {
-		count = searchDefaultCount
-	}
+	count = countOr(count, searchDefaultCount)
 	resp, err := c.searchTimeline(ctx, query, "People", count, cursor)
 	if err != nil {
 		return nil, err

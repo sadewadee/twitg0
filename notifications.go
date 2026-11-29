@@ -76,7 +76,7 @@ func (c *Client) GetNotifications(ctx context.Context, typ NotificationType, cou
 	if !ok {
 		return nil, fmt.Errorf("twitg0: invalid notification type %q; expected one of All, Verified, Mentions", typ)
 	}
-	count = blcCount(count, 40)
+	count = countOr(count, 40)
 	q := url.Values{"count": {strconv.Itoa(count)}}
 	if cursor != "" {
 		q.Set("cursor", cursor)

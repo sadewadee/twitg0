@@ -84,7 +84,7 @@ func (c *Client) GetTrends(ctx context.Context, category TrendCategory, count in
 	if !ok {
 		return nil, nil
 	}
-	count = blcCount(count, 20)
+	count = countOr(count, 20)
 	if opts == nil {
 		opts = &TrendsOptions{}
 	}
