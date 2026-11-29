@@ -156,10 +156,9 @@ func (sc *streamConn) next() (StreamEvent, error) {
 }
 
 // streamDoer is the transport for the stream request. http.Client.Timeout
-// covers reading the body, so the 60 s the default client is built with
-// would cut every stream after a minute; the stream gets a copy without it
-// (sharing the transport and its connections), as the Python original does
-// with timeout=None for this one request. A custom Doer is used as is.
+// covers reading the body, so a caller-supplied *http.Client that sets one
+// would cut the stream; the stream gets a copy without it (sharing the
+// transport and its connections). Any other Doer is used as is.
 func (s *session) streamDoer() Doer {
 	if hc, ok := s.http.(*http.Client); ok && hc.Timeout != 0 {
 		clone := *hc
