@@ -69,7 +69,7 @@ case errors.Is(err, twitg0.ErrNotFound), errors.Is(err, twitg0.ErrUserNotFound),
 | `ErrDuplicateTweet` | the same text was posted recently (code 187) |
 | `ErrTweetTooLong` | over the account's length limit (code 186) |
 | `ErrInvalidMedia` | the upload was rejected or failed processing (code 324) |
-| `ErrAlreadyDone` | already liked or retweeted (codes 139, 327). A refusal stays an error; ignore it if you only wanted the end state |
+| `ErrAlreadyDone` | already liked or retweeted (codes 139, 327), reported with an HTTP error status. A 200 answer that carries the same code in its body is a success, as in twifork: `Favorite`, `Retweet` and the other simple mutations do not turn it into an error |
 | `ErrCannotDM` | the recipient does not take messages from this account (codes 150, 349) |
 | `ErrReplyRestricted` | the conversation's reply settings exclude this account (code 433) |
 

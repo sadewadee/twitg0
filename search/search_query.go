@@ -24,7 +24,7 @@ const (
 )
 
 // Options are the search operators BuildQuery appends to a query. The
-// zero value adds nothing.
+// zero value (or nil) adds nothing.
 type Options struct {
 	ExactPhrases    []string // each must appear verbatim
 	OrKeywords      []string // at least one must appear
@@ -47,9 +47,13 @@ type Options struct {
 	Question       bool     // tweets asking a question
 }
 
-// BuildQuery appends the operators in o to text and returns the query for
-// SearchTweet.
-func BuildQuery(text string, o Options) string {
+// BuildQuery appends the operators in opts to text and returns the query for
+// Tweets.
+func BuildQuery(text string, opts *Options) string {
+	var o Options
+	if opts != nil {
+		o = *opts
+	}
 	var b strings.Builder
 	b.WriteString(text)
 	// each writes " <prefix>v<suffix>" for every value, joined by sep.
@@ -102,13 +106,17 @@ func BuildQuery(text string, o Options) string {
 }
 
 // TweetsByDate searches tweets posted within a date range: since is
-// inclusive, until exclusive, both YYYY-MM-DD.
+// inclusive, until exclusive, both YYYY-MM-DD. An empty product searches the
+// Latest tab; a count of 0 asks for 20.
 func TweetsByDate(ctx context.Context, c *twitg0.Client, query, since, until string, product Product, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	return Tweets(ctx, c, BuildQuery(query, Options{Since: since, Until: until}), product, count, cursor)
+	if product == "" {
+		product = Latest
+	}
+	return Tweets(ctx, c, BuildQuery(query, &Options{Since: since, Until: until}), product, count, cursor)
 }
 
 // GetUserMentions returns the latest tweets mentioning a user. screenName
-// may carry a leading @.
+// may carry a leading @; a count of 0 asks for 20.
 //
 // Unlike the notifications timeline this works for any account - it is a
 // search, so it only reaches tweets the search index still holds.
