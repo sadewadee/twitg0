@@ -26,8 +26,8 @@ import (
 //   - chatman, the control plane of a running Space: join, speaker
 //     requests, mute, admins, settings (ChatmanAPI).
 //
-// The audio itself (the Janus WebRTC gateway) and the live chat WebSocket
-// are not implemented; listening works through the HLS URL of GetStream.
+// This file is the HTTP side. The simplest way to listen is the HLS URL of
+// GetStream.
 
 // Spaces errors.
 var (
@@ -295,6 +295,9 @@ type SpaceChat struct {
 
 // History reads a page of chat messages; limit <= 0 asks for 1000. The
 // endpoint answers 404 for about a minute after a Space was created.
+//
+// twifork returns the bare list of messages. The page here also carries the
+// `cursor` of the response as NextCursor, which twifork drops.
 func (ch *SpaceChat) History(ctx context.Context, cursor string, limit int) (*Result[*ChatMessage], error) {
 	if ch.proxsee == nil || ch.Endpoint == "" || ch.AccessToken == "" {
 		return nil, newErr(ErrSpace, "chat has no endpoint or access token; get it from Spaces.Chat")
@@ -313,7 +316,7 @@ func (ch *SpaceChat) History(ctx context.Context, cursor string, limit int) (*Re
 			messages = append(messages, newChatMessage(m))
 		}
 	}
-	return newResult(messages, limit, getStr(data, "cursor"), "", func(ctx context.Context, cur string) (*Result[*ChatMessage], error) {
+	return newResult(messages, 0, getStr(data, "cursor"), "", func(ctx context.Context, cur string) (*Result[*ChatMessage], error) {
 		return ch.History(ctx, cur, limit)
 	}), nil
 }
@@ -354,10 +357,13 @@ func newCreatedSpace(resp map[string]any) *CreatedSpace {
 // Spaces is the entry point for X Spaces: discovery, the audio stream URL,
 // chat history, scheduling and ending Spaces, and moderation.
 //
-// A Spaces value caches the Periscope login of the account and the chat
-// token of the Space it last moderated. Keep it around for a series of
-// calls, use one per Space when moderating several at once, and get a new
-// one from Client.Spaces after switching accounts.
+// A Spaces value caches the Periscope logins of the account, and its
+// Chatman carries the chat token of one Space at a time: the one a method
+// that resolves it (Join, RequestToSpeak, GetCallStatus, MuteSpace,
+// SetSpaceSettings, AddAdmin, RemoveAdmin, Approve and Reject with a Space
+// id) was last called for. The per-session calls (MuteSpeaker, RaiseHand,
+// RemoveParticipant...) go out with whatever token it holds, so call one of
+// the former for the Space first.
 type Spaces struct {
 	// Proxsee and Chatman are the two Periscope APIs underneath, for the
 	// calls the facade has no shortcut for.
@@ -367,31 +373,55 @@ type Spaces struct {
 	c *Client
 
 	mu sync.Mutex
-	// chatmanSpace is the id of the Space whose chat token Chatman holds.
-	chatmanSpace string
-	// retryDelay is the base back-off of EndSpace.
-	retryDelay time.Duration
+	// hostSessions maps a broadcast id to the host's own chatman session,
+	// recorded when the host's voice session is opened; RemoveAdmin falls
+	// back on it.
+	hostSessions map[string]string
+	// retryDelay is the base back-off of EndSpace, speakerWait the default
+	// timeout of WaitForSpeaker.
+	retryDelay  time.Duration
+	speakerWait time.Duration
 }
 
 // Spaces returns the entry point for X Spaces. The value is cached on the
-// client, so the Periscope login behind it is done once; SetCookies and
+// client, so the Periscope logins behind it are done once; SetCookies and
 // ClearCookies drop it, so a login never outlives an account switch.
 func (c *Client) Spaces() *Spaces {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.spaces == nil {
-		p := &ProxseeAPI{c: c}
 		c.spaces = &Spaces{
-			Proxsee:    p,
-			Chatman:    &ChatmanAPI{c: c, proxsee: p},
-			c:          c,
-			retryDelay: time.Second,
+			Proxsee: &ProxseeAPI{c: c},
+			// As in twifork, chatman logs in to proxsee on its own.
+			Chatman:     &ChatmanAPI{c: c, proxsee: &ProxseeAPI{c: c}},
+			c:           c,
+			retryDelay:  time.Second,
+			speakerWait: 120 * time.Second,
 		}
 	}
 	return c.spaces
 }
 
+// setHostSession records the host's chatman session of a broadcast.
+func (s *Spaces) setHostSession(broadcastID, sessionUUID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hostSessions == nil {
+		s.hostSessions = map[string]string{}
+	}
+	s.hostSessions[broadcastID] = sessionUUID
+}
+
+func (s *Spaces) hostSession(broadcastID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostSessions[broadcastID]
+}
+
 // spacesExtractID accepts a bare Space id or an x.com/i/spaces/<id> URL.
+// twifork keeps whatever follows the last slash; a query string, a fragment
+// and the /peek suffix of a share link are dropped here on top of that, as
+// they are never part of an id.
 func spacesExtractID(v string) string {
 	v = strings.TrimSpace(v)
 	if i := strings.IndexAny(v, "?#"); i >= 0 {
@@ -402,21 +432,6 @@ func spacesExtractID(v string) string {
 		v = v[i+1:]
 	}
 	return v
-}
-
-// spacesBodyError turns a GraphQL response that carries errors and nothing
-// usable (see fatalErrors) into an error.
-func spacesBodyError(resp any, required string) error {
-	errs := fatalErrors(resp, required)
-	if len(errs) == 0 {
-		return nil
-	}
-	if err := errorFromBody(errs); err != nil {
-		return err
-	}
-	e := newErr(ErrSpace, "%s", getStr(errs, 0, "message"))
-	e.Code = int(getInt(errs, 0, "code"))
-	return e
 }
 
 func spacesSleep(ctx context.Context, d time.Duration) error {
@@ -438,13 +453,19 @@ func (s *Spaces) GetSpace(ctx context.Context, spaceID string) (*Space, error) {
 	return s.GetSpaceWith(ctx, spaceID, true, true)
 }
 
+// GetSpaceByURL is GetSpace, under the name twifork has for URLs.
+func (s *Spaces) GetSpaceByURL(ctx context.Context, spaceURL string) (*Space, error) {
+	return s.GetSpace(ctx, spaceURL)
+}
+
 // GetSpaceWith is GetSpace with control over the withReplays and
 // withListeners query flags.
+//
+// A Space X does not know is an ErrSpace when the answer has no audioSpace
+// at all. When X answers with an empty one, the Space comes back empty (no
+// ID), as in twifork.
 func (s *Spaces) GetSpaceWith(ctx context.Context, spaceID string, withReplays, withListeners bool) (*Space, error) {
 	id := spacesExtractID(spaceID)
-	if id == "" {
-		return nil, fmt.Errorf("twitg0: empty space id")
-	}
 	resp, _, err := s.c.gqlGet(ctx, gqlAudioSpaceById, vars{
 		"id":                          id,
 		"isMetatagsQuery":             false,
@@ -461,11 +482,8 @@ func (s *Spaces) GetSpaceWith(ctx context.Context, spaceID string, withReplays, 
 	if err != nil {
 		return nil, err
 	}
-	data := getMap(resp, "data", "audioSpace")
-	if len(data) == 0 {
-		if err := spacesBodyError(resp, "rest_id"); err != nil {
-			return nil, err
-		}
+	data, ok := dig(resp, "data", "audioSpace").(map[string]any)
+	if !ok {
 		return nil, newErr(ErrSpace, "space not found: %s", id)
 	}
 	return newSpace(data), nil
@@ -476,7 +494,10 @@ func (s *Spaces) GetSpaceWith(ctx context.Context, spaceID string, withReplays, 
 // X's search payload only carries the id of each Space. With hydrate the
 // ids are resolved through GetSpace, concurrently, so that Title, State and
 // the rest are populated; without it the Spaces come back with their ID
-// alone, for one request in total.
+// alone, for one request in total. twifork hydrates by default.
+//
+// A 200 answer without results is an empty list, also when its body carries
+// `errors`.
 func (s *Spaces) Search(ctx context.Context, query string, filter SpaceSearchFilter, hydrate bool) ([]*Space, error) {
 	if filter == "" {
 		filter = SpaceSearchLive
@@ -484,9 +505,6 @@ func (s *Spaces) Search(ctx context.Context, query string, filter SpaceSearchFil
 	// The web client runs this query as a POST; a GET answers 404.
 	resp, _, err := s.c.gqlPost(ctx, gqlAudioSpaceSearch, vars{"filter": string(filter), "query": query}, nil, nil)
 	if err != nil {
-		return nil, err
-	}
-	if err := spacesBodyError(resp, "search_by_raw_query"); err != nil {
 		return nil, err
 	}
 	var spaces []*Space
@@ -498,10 +516,12 @@ func (s *Spaces) Search(ctx context.Context, query string, filter SpaceSearchFil
 			if len(data) == 0 {
 				continue
 			}
-			if !has(data, "metadata") {
-				data = map[string]any{"metadata": data}
+			// The id sits under `metadata`, or directly on the item.
+			meta := getMap(data, "metadata")
+			if len(meta) == 0 {
+				meta = data
 			}
-			spaces = append(spaces, newSpace(data))
+			spaces = append(spaces, newSpace(map[string]any{"metadata": meta}))
 		}
 	}
 	if !hydrate {
@@ -539,9 +559,6 @@ func (s *Spaces) Topics(ctx context.Context) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := spacesBodyError(resp, "browse_space_topics"); err != nil {
-		return nil, err
-	}
 	raw := getSlice(resp, "data", "browse_space_topics", "categories")
 	out := make([]map[string]any, 0, len(raw))
 	for i := range raw {
@@ -557,9 +574,6 @@ func (s *Spaces) Topics(ctx context.Context) ([]map[string]any, error) {
 // GetStream resolves a media key (Space.MediaKey) to its stream: the HLS
 // URL and the chat token. An ended Space without a replay answers 404.
 func (s *Spaces) GetStream(ctx context.Context, mediaKey string) (*SpaceStream, error) {
-	if mediaKey == "" {
-		return nil, fmt.Errorf("twitg0: empty media key")
-	}
 	q := url.Values{}
 	q.Set("client", "web")
 	q.Set("use_syndication_guest_id", "false")
@@ -687,7 +701,7 @@ func (s *Spaces) PublishSpace(ctx context.Context, created *CreatedSpace, p Publ
 		return err
 	}
 	// Best effort: the Space is live either way.
-	err = s.bindChatman(ctx, id, created.AccessToken)
+	err = s.Chatman.Initialize(ctx, created.AccessToken)
 	if err == nil {
 		host := firstNonEmpty(created.HostTwitterID, s.Proxsee.TwitterID())
 		_, err = s.Chatman.AdminInvite(ctx, id, []string{host}, "")
@@ -702,7 +716,7 @@ func (s *Spaces) PublishSpace(ctx context.Context, created *CreatedSpace, p Publ
 // the same id). The chatman call closes the audio space, the proxsee call
 // tears the broadcast down.
 //
-// A refusal from proxsee is not reported: a broadcast that has already
+// A refusal from proxsee, a failed Periscope login included, is not reported: a broadcast that has already
 // ended commonly rejects the call. Transport failures are retried twice,
 // since a dropped connection would otherwise leave a real Space running.
 func (s *Spaces) EndSpace(ctx context.Context, spaceID string) error {
@@ -717,10 +731,7 @@ func (s *Spaces) EndSpace(ctx context.Context, spaceID string) error {
 		switch {
 		case err == nil:
 			return nil
-		case errors.Is(err, ErrProxseeAuth):
-			// Nothing was sent: the Space is still running.
-			return err
-		case errors.Is(err, ErrSpace):
+		case errors.Is(err, ErrSpace): // includes ErrProxseeAuth, as in twifork
 			return nil
 		case errors.As(err, &apiErr), attempt == 2, ctx.Err() != nil:
 			return err
@@ -743,9 +754,8 @@ func (s *Spaces) endAudioSpace(ctx context.Context, id string) {
 	if err != nil || stream.ChatToken == "" {
 		return
 	}
-	// The token goes in as the stream reports it, not exchanged; whatever
-	// chatman holds afterwards is not worth keeping for this Space.
-	if s.bindChatman(ctx, "", stream.ChatToken) == nil {
+	// The token goes in as the stream reports it, not exchanged.
+	if s.Chatman.Initialize(ctx, stream.ChatToken) == nil {
 		_, _ = s.Chatman.EndAudioSpace(ctx, id)
 	}
 }
@@ -785,49 +795,36 @@ func (s *Spaces) GetScheduledSpaces(ctx context.Context) ([]map[string]any, erro
 
 // chatToken resolves the chat token of a Space: the one of its stream, or
 // the one embedded in the Space payload. Ended Spaces answer 404 on
-// live_video_stream/status and only have the latter.
+// live_video_stream/status and only have the latter, so a failing stream
+// lookup only matters when the payload has none.
 func (s *Spaces) chatToken(ctx context.Context, space *Space) (string, error) {
 	if space == nil {
 		return "", fmt.Errorf("twitg0: nil space")
 	}
-	token := space.ChatToken
-	var streamErr error
+	token := ""
 	if space.MediaKey != "" {
-		stream, err := s.GetStream(ctx, space.MediaKey)
-		if err == nil && stream.ChatToken != "" {
+		if stream, err := s.GetStream(ctx, space.MediaKey); err == nil {
 			token = stream.ChatToken
 		}
-		streamErr = err
 	}
-	if token != "" {
-		return token, nil
+	if token = firstNonEmpty(token, space.ChatToken); token == "" {
+		return "", newErr(ErrSpace, "could not resolve chat token for space")
 	}
-	if streamErr != nil {
-		return "", streamErr
-	}
-	return "", newErr(ErrSpace, "could not resolve the chat token of space %s", space.ID)
-}
-
-// bindChatman hands chatman the chat token of the Space with the given id.
-func (s *Spaces) bindChatman(ctx context.Context, id, token string) error {
-	if err := s.Chatman.Initialize(ctx, token); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.chatmanSpace = id
-	s.mu.Unlock()
-	return nil
+	return token, nil
 }
 
 // ensureChatman resolves the chat token of a Space, makes chatman carry it
 // and returns the Space's id.
 func (s *Spaces) ensureChatman(ctx context.Context, space *Space) (string, error) {
+	if space == nil {
+		return "", fmt.Errorf("twitg0: nil space")
+	}
+	if space.ID == "" {
+		return "", newErr(ErrSpace, "Space has no id")
+	}
 	token, err := s.chatToken(ctx, space)
 	if err != nil {
 		return "", err
-	}
-	if space.ID == "" {
-		return "", newErr(ErrSpace, "space has no id")
 	}
 	// The chat token of the stream has to be exchanged through accessChat
 	// for the chatman access token: chatman answers `invalid secretvalue`
@@ -839,26 +836,15 @@ func (s *Spaces) ensureChatman(ctx context.Context, space *Space) (string, error
 	case !errors.Is(err, ErrSpace):
 		return "", err
 	}
-	if err := s.bindChatman(ctx, space.ID, token); err != nil {
+	if err := s.Chatman.Initialize(ctx, token); err != nil {
 		return "", err
 	}
 	return space.ID, nil
 }
 
-// chatmanFor is ensureChatman for a Space id. With reuse, a chatman that
-// already carries the token of that Space is left alone, which saves the
-// three requests of resolving it again.
-func (s *Spaces) chatmanFor(ctx context.Context, spaceID string, reuse bool) (string, error) {
-	id := spacesExtractID(spaceID)
-	if reuse && id != "" {
-		s.mu.Lock()
-		bound := s.chatmanSpace
-		s.mu.Unlock()
-		if bound == id {
-			return id, nil
-		}
-	}
-	space, err := s.GetSpace(ctx, id)
+// chatmanFor is ensureChatman for a Space id or URL.
+func (s *Spaces) chatmanFor(ctx context.Context, spaceID string) (string, error) {
+	space, err := s.GetSpace(ctx, spaceID)
 	if err != nil {
 		return "", err
 	}
@@ -866,8 +852,8 @@ func (s *Spaces) chatmanFor(ctx context.Context, spaceID string, reuse bool) (st
 }
 
 // moderate points chatman at a Space and runs one call against it.
-func (s *Spaces) moderate(ctx context.Context, spaceID string, reuse bool, fn func(id string) (map[string]any, error)) error {
-	id, err := s.chatmanFor(ctx, spaceID, reuse)
+func (s *Spaces) moderate(ctx context.Context, spaceID string, fn func(id string) (map[string]any, error)) error {
+	id, err := s.chatmanFor(ctx, spaceID)
 	if err != nil {
 		return err
 	}
@@ -909,29 +895,39 @@ func (s *Spaces) RequestToSpeak(ctx context.Context, space *Space) (string, erro
 
 // CancelSpeakerRequest withdraws a pending speaker request.
 func (s *Spaces) CancelSpeakerRequest(ctx context.Context, spaceID, sessionUUID string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.CancelSpeakerRequest(ctx, id, sessionUUID)
-	})
+	_, err := s.Chatman.CancelSpeakerRequest(ctx, spacesExtractID(spaceID), sessionUUID)
+	return err
 }
 
 // spaceSessionSpeaker is the session_state of an approved speaker in
 // call/status.
 const spaceSessionSpeaker = 4
 
+// WaitForSpeakerOptions are the optional settings of Spaces.WaitForSpeaker.
+type WaitForSpeakerOptions struct {
+	Timeout  time.Duration // 120 seconds when zero
+	Interval time.Duration // 3 seconds when zero
+}
+
 // WaitForSpeaker polls the call status until the session has become a
 // speaker, that is until the host approved its request, and returns the
-// guest session. interval defaults to 3 seconds. The wait lasts until ctx
-// is done: give it a deadline.
-func (s *Spaces) WaitForSpeaker(ctx context.Context, spaceID, sessionUUID string, interval time.Duration) (map[string]any, error) {
+// guest session. It returns nil, nil when opts.Timeout (default 120s) runs
+// out first, as twifork does; a Space that cannot be queried at the moment
+// is retried.
+func (s *Spaces) WaitForSpeaker(ctx context.Context, spaceID, sessionUUID string, opts *WaitForSpeakerOptions) (map[string]any, error) {
+	if opts == nil {
+		opts = &WaitForSpeakerOptions{}
+	}
+	timeout, interval := opts.Timeout, opts.Interval
+	if timeout <= 0 {
+		timeout = s.speakerWait
+	}
 	if interval <= 0 {
 		interval = 3 * time.Second
 	}
-	id, err := s.chatmanFor(ctx, spaceID, false)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		status, err := s.Chatman.GetCallStatus(ctx, id, true)
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		status, err := s.GetCallStatus(ctx, spaceID)
 		if err != nil && !errors.Is(err, ErrSpace) {
 			return nil, err
 		}
@@ -945,13 +941,14 @@ func (s *Spaces) WaitForSpeaker(ctx context.Context, spaceID, sessionUUID string
 			return nil, err
 		}
 	}
+	return nil, nil
 }
 
 // GetCallStatus returns the call snapshot of a Space: guest sessions, their
 // states, pending speaker requests. Prefer it to Space's participants,
 // which can lag behind.
 func (s *Spaces) GetCallStatus(ctx context.Context, spaceID string) (map[string]any, error) {
-	id, err := s.chatmanFor(ctx, spaceID, false)
+	id, err := s.chatmanFor(ctx, spaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -1086,54 +1083,53 @@ func (s *Spaces) openLiveChat(ctx context.Context, spaceID string, opts *LiveCha
 
 // MuteSpace mutes every speaker of a Space (host only).
 func (s *Spaces) MuteSpace(ctx context.Context, spaceID string) error {
-	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
+	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
 		return s.Chatman.MuteSpace(ctx, id)
 	})
 }
 
 // UnmuteSpace lifts MuteSpace (host only).
 func (s *Spaces) UnmuteSpace(ctx context.Context, spaceID string) error {
-	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
+	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
 		return s.Chatman.UnmuteSpace(ctx, id)
 	})
 }
 
 // SetSpaceSettings changes who may speak in a Space.
 func (s *Spaces) SetSpaceSettings(ctx context.Context, spaceID string, controls SpaceConversationControls) error {
-	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
+	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
 		return s.Chatman.SetSpaceSettings(ctx, id, controls, nil, nil)
 	})
 }
 
 // AddAdmin promotes a participant to co-host.
 func (s *Spaces) AddAdmin(ctx context.Context, spaceID, userID string) error {
-	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
+	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
 		return s.Chatman.AddAdmin(ctx, id, userID)
 	})
 }
 
 // RemoveAdmin demotes a co-host back to a regular participant.
 // hostSessionUUID is the host's own chatman session, as returned by
-// Proxsee.ReconnectHost.
+// Proxsee.ReconnectHost; "" falls back on the one recorded when this Spaces
+// value opened the host's voice session.
 func (s *Spaces) RemoveAdmin(ctx context.Context, spaceID, userID, hostSessionUUID string) error {
-	return s.moderate(ctx, spaceID, false, func(id string) (map[string]any, error) {
-		return s.Chatman.RemoveAdmin(ctx, id, hostSessionUUID, userID)
+	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
+		return s.Chatman.RemoveAdmin(ctx, id, firstNonEmpty(hostSessionUUID, s.hostSession(id)), userID)
 	})
 }
 
 // MuteSpeaker mutes the speaker behind a session.
 func (s *Spaces) MuteSpeaker(ctx context.Context, spaceID, sessionUUID string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.MuteSpeaker(ctx, sessionUUID, id)
-	})
+	_, err := s.Chatman.MuteSpeaker(ctx, sessionUUID, spacesExtractID(spaceID))
+	return err
 }
 
 // UnmuteSpeaker unmutes the speaker behind a session. X refuses it (403)
 // from the host: speakers turn their own microphone back on.
 func (s *Spaces) UnmuteSpeaker(ctx context.Context, spaceID, sessionUUID string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.UnmuteSpeaker(ctx, sessionUUID, id)
-	})
+	_, err := s.Chatman.UnmuteSpeaker(ctx, sessionUUID, spacesExtractID(spaceID))
+	return err
 }
 
 // Approve approves the speaker request of a session. With a spaceID the
@@ -1141,7 +1137,7 @@ func (s *Spaces) UnmuteSpeaker(ctx context.Context, spaceID, sessionUUID string)
 // be pointed at the Space, e.g. by GetCallStatus.
 func (s *Spaces) Approve(ctx context.Context, sessionUUID, spaceID string) error {
 	if spaceID != "" {
-		if _, err := s.chatmanFor(ctx, spaceID, false); err != nil {
+		if _, err := s.chatmanFor(ctx, spaceID); err != nil {
 			return err
 		}
 	}
@@ -1152,7 +1148,7 @@ func (s *Spaces) Approve(ctx context.Context, sessionUUID, spaceID string) error
 // Reject rejects the speaker request of a session; spaceID as in Approve.
 func (s *Spaces) Reject(ctx context.Context, sessionUUID, spaceID string) error {
 	if spaceID != "" {
-		if _, err := s.chatmanFor(ctx, spaceID, false); err != nil {
+		if _, err := s.chatmanFor(ctx, spaceID); err != nil {
 			return err
 		}
 	}
@@ -1162,35 +1158,31 @@ func (s *Spaces) Reject(ctx context.Context, sessionUUID, spaceID string) error 
 
 // RemoveParticipant removes accounts from a Space.
 func (s *Spaces) RemoveParticipant(ctx context.Context, spaceID string, userIDs []string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.RemoveParticipant(ctx, id, userIDs)
-	})
+	_, err := s.Chatman.RemoveParticipant(ctx, spacesExtractID(spaceID), userIDs)
+	return err
 }
 
 // RaiseHand sends the raised-hand reaction of an active speaker session.
 // Listener sessions get a 403: to ask for the microphone use
 // RequestToSpeak.
 func (s *Spaces) RaiseHand(ctx context.Context, spaceID, sessionUUID string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.RaiseHand(ctx, sessionUUID, id, "")
-	})
+	_, err := s.Chatman.RaiseHand(ctx, sessionUUID, spacesExtractID(spaceID), "")
+	return err
 }
 
 // LowerHand withdraws RaiseHand.
 func (s *Spaces) LowerHand(ctx context.Context, spaceID, sessionUUID string) error {
-	return s.moderate(ctx, spaceID, true, func(id string) (map[string]any, error) {
-		return s.Chatman.LowerHand(ctx, sessionUUID, id)
-	})
+	_, err := s.Chatman.LowerHand(ctx, sessionUUID, spacesExtractID(spaceID))
+	return err
 }
 
 // --- sharing / subscriptions ---
 
+// mutate posts a GraphQL mutation. As in twifork, only the HTTP status
+// decides: a 200 answer whose body carries `errors` is a success.
 func (s *Spaces) mutate(ctx context.Context, endpoint string, variables vars) error {
-	resp, _, err := s.c.gqlPost(ctx, endpoint, variables, nil, nil)
-	if err != nil {
-		return err
-	}
-	return spacesBodyError(resp, "")
+	_, _, err := s.c.gqlPost(ctx, endpoint, variables, nil, nil)
+	return err
 }
 
 // AddSharing shares a tweet into a Space. The id of the sharing shows up in

@@ -96,19 +96,17 @@ func TestGetSpaceNotFound(t *testing.T) {
 	c, fx := newTestClient(t)
 	ctx := context.Background()
 	s := c.Spaces()
-	for _, body := range []string{`{"data":{}}`, `{"data":{"audioSpace":{}}}`, `{"data":{"audioSpace":null}}`, `"not an object"`} {
+	for _, body := range []string{`{"data":{}}`, `{"data":{"audioSpace":null}}`, `"not an object"`,
+		`{"errors":[{"message":"Bad id","code":214}],"data":{}}`} {
 		fx.on("AudioSpaceById", body)
 		if sp, err := s.GetSpace(ctx, "nope"); !errors.Is(err, ErrSpace) || !strings.Contains(err.Error(), "not found: nope") {
 			t.Errorf("%s: want a not-found ErrSpace, got %v, %v", body, sp, err)
 		}
 	}
-	fx.on("AudioSpaceById", `{"errors":[{"message":"Bad id","code":214}],"data":{}}`)
-	var apiErr *APIError
-	if _, err := s.GetSpace(ctx, "nope"); !errors.As(err, &apiErr) || apiErr.Kind != ErrSpace || apiErr.Message != "Bad id" || apiErr.Code != 214 {
-		t.Errorf("want the body error, got %v", err)
-	}
-	if _, err := s.GetSpace(ctx, " / "); err == nil || errors.Is(err, ErrSpace) {
-		t.Errorf("want an argument error for an empty id, got %v", err)
+	// An empty audioSpace is a Space without data, as in twifork.
+	fx.on("AudioSpaceById", `{"data":{"audioSpace":{}}}`)
+	if sp, err := s.GetSpace(ctx, "nope"); err != nil || sp.ID != "" {
+		t.Errorf("want an empty Space, got %v, %v", sp, err)
 	}
 }
 
@@ -162,9 +160,10 @@ func TestSpacesSearch(t *testing.T) {
 	if found, err = s.Search(ctx, "x", SpaceSearchTop, true); err != nil || len(found) != 0 {
 		t.Fatalf("want no results, got %v, %v", found, err)
 	}
+	// A 200 body with errors and no results is an empty list, as in twifork.
 	fx.on("AudioSpaceSearch", `{"errors":[{"message":"boom"}]}`)
-	if _, err = s.Search(ctx, "x", SpaceSearchTop, true); !errors.Is(err, ErrSpace) {
-		t.Fatalf("want ErrSpace, got %v", err)
+	if found, err = s.Search(ctx, "x", SpaceSearchTop, true); err != nil || len(found) != 0 {
+		t.Fatalf("want no results, got %v, %v", found, err)
 	}
 }
 
@@ -323,9 +322,9 @@ func TestSpacesChat(t *testing.T) {
 	}
 	spacesSameJSON(t, "accessChat", fx.last("/api/v2/accessChat").Body, `{"chat_token":"EMBEDDED","cookie":"PCOOKIE"}`)
 
-	// No token anywhere: the reason the stream gave is the useful error.
-	if _, err = s.Chat(ctx, &Space{ID: "x", MediaKey: "28_99"}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("want the stream error, got %v", err)
+	// No token anywhere: an ErrSpace, whatever the stream said.
+	if _, err = s.Chat(ctx, &Space{ID: "x", MediaKey: "28_99"}); !errors.Is(err, ErrSpace) {
+		t.Fatalf("want ErrSpace, got %v", err)
 	}
 	if _, err = s.Chat(ctx, &Space{ID: "x"}); !errors.Is(err, ErrSpace) {
 		t.Fatalf("want ErrSpace, got %v", err)
@@ -493,12 +492,13 @@ func TestEndSpace(t *testing.T) {
 		t.Error("an empty id must be refused")
 	}
 
-	// Failing to log in means nothing ended: that one is reported.
+	// As in twifork a failed Periscope login is a SpaceError, which
+	// EndSpace does not report.
 	fx.on("loginTwitterToken", `{}`)
-	if err := spacesFresh(c).EndSpace(ctx, spacesTestID); !errors.Is(err, ErrProxseeAuth) {
-		t.Fatalf("want ErrProxseeAuth, got %v", err)
+	if err := spacesFresh(c).EndSpace(ctx, spacesTestID); err != nil {
+		t.Fatalf("a refused login is not reported, got %v", err)
 	}
-	// So is an X-side failure, without retries.
+	// An X-side failure is, without retries.
 	fx.onStatus("AuthenticatePeriscope", 401, `{}`)
 	n = fx.count("AuthenticatePeriscope")
 	if err := spacesFresh(c).EndSpace(ctx, spacesTestID); !errors.Is(err, ErrUnauthorized) || fx.count("AuthenticatePeriscope") != n+1 {
@@ -663,8 +663,8 @@ func TestSpacesModeration(t *testing.T) {
 	}
 }
 
-// The admin calls resolve the chat token every time; the per-session ones
-// only when chatman is not already pointed at the Space.
+// The admin calls resolve the chat token every time; the per-session ones go
+// out with whatever token chatman holds, as in twifork.
 func TestSpacesChatmanBinding(t *testing.T) {
 	c, fx := spacesFake(t)
 	ctx := context.Background()
@@ -674,17 +674,19 @@ func TestSpacesChatmanBinding(t *testing.T) {
 	if err := s.Approve(ctx, "su", ""); err == nil || len(fx.calls) != 0 {
 		t.Fatalf("Approve without a Space on a fresh facade must fail without a request: %v", err)
 	}
-	if err := s.MuteSpeaker(ctx, spacesTestID, "su"); err != nil || lookups() != 1 {
-		t.Fatalf("a fresh facade must resolve the Space: %v, %d lookups", err, lookups())
+	if err := s.MuteSpeaker(ctx, spacesTestID, "su"); err == nil || lookups() != 0 {
+		t.Fatalf("a per-session call does not resolve the Space: %v, %d lookups", err, lookups())
+	}
+	if err := s.MuteSpace(ctx, spacesTestID); err != nil || lookups() != 1 {
+		t.Fatalf("admin calls resolve the token: %v, %d lookups", err, lookups())
 	}
 	if err := s.RaiseHand(ctx, "https://x.com/i/spaces/"+spacesTestID, "su"); err != nil || lookups() != 1 {
-		t.Fatalf("the binding must be reused: %v, %d lookups", err, lookups())
+		t.Fatalf("the token must be reused: %v, %d lookups", err, lookups())
 	}
-	if err := s.MuteSpace(ctx, spacesTestID); err != nil || lookups() != 2 {
-		t.Fatalf("admin calls refresh the token: %v, %d lookups", err, lookups())
-	}
+	spacesSameJSON(t, "raise hand", fx.last("audiospace/raiseHand").Body,
+		`{"session_uuid":"su","broadcast_id":"1DXGydznBYWKM","emoji":"✋","chat_token":"CHATACCESS"}`)
 
-	// Another Space takes chatman over; coming back resolves again.
+	// Another Space takes chatman over; the per-session calls follow it.
 	fx.onFunc("AudioSpaceById", func(call fakeCall) (int, string) {
 		if strings.Contains(call.Query["variables"], `"id":"other"`) {
 			return 200, `{"data":{"audioSpace":{"metadata":{"rest_id":"other"},"chat":{"chat_token":"OTHERRAW"}}}}`
@@ -697,25 +699,13 @@ func TestSpacesChatmanBinding(t *testing.T) {
 		}
 		return 200, spacesTestAccess
 	})
+	if err := s.UnmuteSpace(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.LowerHand(ctx, "other", "su"); err != nil {
 		t.Fatal(err)
 	}
 	spacesSameJSON(t, "other space", fx.last("audiospace/lowerHand").Body, `{"session_uuid":"su","broadcast_id":"other","chat_token":"OTHERACCESS"}`)
-	n := lookups()
-	if err := s.LowerHand(ctx, spacesTestID, "su"); err != nil || lookups() != n+1 {
-		t.Fatalf("switching back must resolve again: %v", err)
-	}
-	spacesSameJSON(t, "first space", fx.last("audiospace/lowerHand").Body,
-		`{"session_uuid":"su","broadcast_id":"1DXGydznBYWKM","chat_token":"CHATACCESS"}`)
-
-	// Ending a Space leaves a token not worth reusing.
-	if err := s.EndSpace(ctx, spacesTestID); err != nil {
-		t.Fatal(err)
-	}
-	n = lookups()
-	if err := s.LowerHand(ctx, spacesTestID, "su"); err != nil || lookups() != n+1 {
-		t.Fatalf("the binding must not survive EndSpace: %v", err)
-	}
 }
 
 func TestWaitForSpeaker(t *testing.T) {
@@ -731,18 +721,25 @@ func TestWaitForSpeaker(t *testing.T) {
 		}
 		return 200, `{"guest_sessions":[{"session_uuid":"su","session_state":4,"twitter_user_id":"7"}]}`
 	})
-	guest, err := s.WaitForSpeaker(context.Background(), spacesTestID, "su", time.Millisecond)
+	guest, err := s.WaitForSpeaker(context.Background(), spacesTestID, "su", &WaitForSpeakerOptions{Interval: time.Millisecond})
 	if err != nil || getStr(guest, "twitter_user_id") != "7" || polls.Load() != 3 {
 		t.Fatalf("guest = %v, err = %v after %d polls", guest, err, polls.Load())
 	}
-	// The Space is resolved once, not on every poll.
-	if n := fx.count("AudioSpaceById"); n != 1 {
+	// As in twifork every poll resolves the Space again.
+	if n := fx.count("AudioSpaceById"); n != 3 {
 		t.Errorf("%d Space lookups", n)
 	}
 
+	// twifork gives up after the timeout and answers None.
+	guest, err = s.WaitForSpeaker(context.Background(), spacesTestID, "never", &WaitForSpeakerOptions{Timeout: 20 * time.Millisecond, Interval: time.Millisecond})
+	if err != nil || guest != nil {
+		t.Fatalf("want a timeout without error, got %v, %v", guest, err)
+	}
+
+	// A cancelled context still ends the wait with its error.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if guest, err = s.WaitForSpeaker(ctx, spacesTestID, "never", time.Millisecond); !errors.Is(err, context.DeadlineExceeded) || guest != nil {
+	if guest, err = s.WaitForSpeaker(ctx, spacesTestID, "never", &WaitForSpeakerOptions{Interval: time.Millisecond}); !errors.Is(err, context.DeadlineExceeded) || guest != nil {
 		t.Fatalf("want the deadline, got %v, %v", guest, err)
 	}
 }
@@ -835,10 +832,10 @@ func TestSpacesSharing(t *testing.T) {
 		spacesSameJSON(t, tc.op, call.Body, tc.want)
 	}
 
-	// X reports a rejected mutation in a 200 body.
+	// twifork looks at the status only: a rejection in a 200 body is a success.
 	fx.on("AudioSpaceAddSharing", `{"errors":[{"message":"GRAPHQL_VALIDATION_FAILED"}]}`)
-	if err := s.AddSharing(ctx, url, "t9"); !errors.Is(err, ErrSpace) || !strings.Contains(err.Error(), "GRAPHQL_VALIDATION_FAILED") {
-		t.Fatalf("want ErrSpace, got %v", err)
+	if err := s.AddSharing(ctx, url, "t9"); err != nil {
+		t.Fatalf("want success, got %v", err)
 	}
 
 	if err := s.AssociateTweetWithBroadcast(ctx, url, "t9", false); err != nil {
@@ -855,4 +852,34 @@ func spacesFresh(c *Client) *Spaces {
 	c.spaces = nil
 	c.mu.Unlock()
 	return c.Spaces()
+}
+
+// RemoveAdmin falls back on the host session recorded for the Space.
+func TestRemoveAdminHostSession(t *testing.T) {
+	c, fx := spacesFake(t)
+	ctx := context.Background()
+	s := c.Spaces()
+	s.setHostSession(spacesTestID, "HOSTSESS")
+	if err := s.RemoveAdmin(ctx, spacesTestID, "7", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := getStr(mustJSONMap(t, fx.last("audiospace/removeAdmin").Body), "session_uuid"); got != "HOSTSESS" {
+		t.Errorf("session_uuid = %q", got)
+	}
+	if err := s.RemoveAdmin(ctx, spacesTestID, "7", "GIVEN"); err != nil {
+		t.Fatal(err)
+	}
+	if got := getStr(mustJSONMap(t, fx.last("audiospace/removeAdmin").Body), "session_uuid"); got != "GIVEN" {
+		t.Errorf("session_uuid = %q", got)
+	}
+}
+
+func mustJSONMap(t *testing.T, body string) map[string]any {
+	t.Helper()
+	v, err := decodeJSON([]byte(body))
+	m, _ := v.(map[string]any)
+	if err != nil || m == nil {
+		t.Fatalf("not a JSON object: %q", body)
+	}
+	return m
 }
