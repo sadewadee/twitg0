@@ -208,6 +208,8 @@ CLASSES = {
     'spaces.py:SpaceRole': 'spaces.SpaceRole',
     'utils.py:Result': 'twitg0.Result',
     'utils.py:SearchOptions': 'search.Options',
+    'utils.py:Flow': 'login.Flow',
+    'tweet.py:TweetTombstone': 'tweets.TweetTombstone',
 }
 
 # Members whose Go name or home differs.
@@ -235,7 +237,7 @@ MAP = {
     'community.py:CommunityMember': {'profile_image_url_https': 'communities.CommunityMember.ProfileImageURL'},
     'trend.py:Location': {'placeType': 'trends.Location.PlaceTypeCode'},
     'spaces.py:SpaceChat': {'connect': 'spaces.Spaces.Chat', 'listen': 'spaces.Spaces.StreamLiveChat'},
-    'client/client.py:Client': {'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New'},
+    'client/client.py:Client': {'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New', 'login': 'login.Login'},
     'guest/client.py:GuestClient': {'language': 'twitg0.WithLanguage', 'activate': 'twitg0.Client.Activate'},
     'group.py:Group': {'change_name': 'dm.Group.Rename'},
     'media.py:Video': {'video_info': 'media.Media.VideoInfo'},
@@ -243,6 +245,10 @@ MAP = {
     'media.py:Photo': {'features': 'media.Media.Features'},
     'community.py:Community': {'members_facepile_results': 'communities.Community.MembersFacepile'},
     'spaces.py:Space': {'data': 'spaces.Space.Raw'},
+    'utils.py:Flow': {
+        'execute_task': 'login.Flow.ExecuteTask', 'sso_init': 'login.Flow.SSOInit',
+        'token': 'login.Flow.Token', 'task_id': 'login.Flow.TaskID',
+    },
     'streaming.py:Topic': {
         'tweet_engagement': 'streaming.TopicTweetEngagement',
         'dm_update': 'streaming.TopicDMUpdate',
@@ -283,7 +289,6 @@ INTERNAL_CLASSES = {
 }
 EXCLUDED = {
     'client/client.py:Client': {
-        'login': 'X retired the password login for plain HTTP clients; cookies only (ErrLoginRetired)',
         'unlock': 'the captcha-solver account unlock is not supported',
         'captcha_solver': 'the captcha-solver account unlock is not supported',
     },
@@ -293,8 +298,6 @@ EXCLUDED = {
 EXCLUDED_CLASSES = {
     'spaces.py:JanusClient': WEBRTC,
     'spaces.py:SpaceVoiceSession': WEBRTC,
-    'tweet.py:TweetTombstone': 'a tombstone parses to nil; callers see ErrTweetUnavailable',
-    'utils.py:Flow': 'the retired login flow',
 }
 
 # Exception class -> Go sentinel (package.Name).

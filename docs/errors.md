@@ -40,7 +40,7 @@ case errors.Is(err, twitg0.ErrNotFound), errors.Is(err, twitg0.ErrUserNotFound),
 | `ErrAccountLocked` | the account is locked (code 326) or sent to `/account/access` | unlock it in a browser |
 | `ErrAccountSuspended` | the account is suspended | nothing the client can do |
 | `ErrClientTransaction` | the `x-client-transaction-id` handshake failed | call `client.RefreshTransaction()`; check your network |
-| `ErrLoginRetired` | password login was asked for | use cookies |
+| `ErrLoginRetired` | `login.Login` ran the onboarding flow and X refused it (code 366), or the flow could not start without cookies | use cookies |
 
 ## Throttling
 
