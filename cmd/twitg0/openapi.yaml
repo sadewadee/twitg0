@@ -1,0 +1,443 @@
+openapi: 3.0.3
+info:
+  title: twitg0 REST API
+  version: "1"
+  description: |
+    A small REST bridge over the twitg0 Go library, served by `twitg0 serve`.
+    It talks to X (Twitter) the way the x.com web app does, with the session
+    the server was started with: a guest session by default, or a logged-in
+    one with `--cookies`. Programs in any language can call it, or generate a
+    client from this document.
+
+    Paging: list responses carry `next_cursor`; pass it back as `cursor` for
+    the next page. X treats `count` as a hint, so a page can hold more or
+    fewer items than asked for. Stop on an empty `items`, not on a missing
+    cursor.
+
+    Errors use HTTP status codes with a JSON body:
+    `{"error": {"code": "...", "message": "..."}}`.
+  license:
+    name: MIT
+    url: https://github.com/sadewadee/twitg0/blob/main/LICENSE
+servers:
+  - url: /
+security:
+  - {}
+  - bearerAuth: []
+tags:
+  - name: users
+  - name: tweets
+  - name: search
+paths:
+  /v1/users/{screen_name}:
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Get a profile by screen name
+      parameters:
+        - $ref: "#/components/parameters/ScreenName"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/users/{screen_name}/tweets:
+    get:
+      tags: [users]
+      operationId: getUserTweets
+      summary: A user's latest tweets
+      description: The Tweets tab of the profile, newest first. Works for guests.
+      parameters:
+        - $ref: "#/components/parameters/ScreenName"
+        - $ref: "#/components/parameters/Count"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: One page of tweets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TweetPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/tweets/{id}:
+    get:
+      tags: [tweets]
+      operationId: getTweet
+      summary: Get a tweet by id
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric tweet id.
+          schema:
+            type: string
+            pattern: "^[0-9]+$"
+            example: "20"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: The tweet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tweet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/search/tweets:
+    get:
+      tags: [search]
+      operationId: searchTweets
+      summary: Search tweets
+      description: Needs a server started with `--cookies`; a guest server answers 403.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: product
+          in: query
+          description: Which results tab to read.
+          schema:
+            type: string
+            enum: [latest, top, media]
+            default: latest
+        - $ref: "#/components/parameters/Count"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: One page of tweets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TweetPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/LoginRequired"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/search/users:
+    get:
+      tags: [search]
+      operationId: searchUsers
+      summary: Search accounts
+      description: Needs a server started with `--cookies`; a guest server answers 403.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Count"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/LoginRequired"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Required only when the server was started with `--token`.
+  parameters:
+    ScreenName:
+      name: screen_name
+      in: path
+      required: true
+      description: Screen name, with or without the leading @.
+      schema:
+        type: string
+        example: golang
+    Query:
+      name: q
+      in: query
+      required: true
+      description: Search query; X's advanced search operators work.
+      schema:
+        type: string
+        example: golang
+    Count:
+      name: count
+      in: query
+      description: Items to ask X for (a hint, see Paging).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` of the previous page.
+      schema:
+        type: string
+    Raw:
+      name: raw
+      in: query
+      description: Include the payload X sent, as `raw`.
+      schema:
+        type: boolean
+        default: false
+  schemas:
+    User:
+      type: object
+      required: [id, screen_name, name, description, followers_count, following_count, tweets_count, listed_count, verified, is_blue_verified]
+      properties:
+        id:
+          type: string
+          example: "113419064"
+        screen_name:
+          type: string
+          example: golang
+        name:
+          type: string
+          example: Go
+        description:
+          type: string
+        location:
+          type: string
+        url:
+          type: string
+        profile_image_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        followers_count:
+          type: integer
+        following_count:
+          type: integer
+        tweets_count:
+          type: integer
+        listed_count:
+          type: integer
+        verified:
+          type: boolean
+        is_blue_verified:
+          type: boolean
+        raw:
+          $ref: "#/components/schemas/Raw"
+    Media:
+      type: object
+      required: [type, url]
+      properties:
+        type:
+          type: string
+          enum: [photo, video, animated_gif]
+        url:
+          type: string
+          description: Full-resolution image, or the poster frame of a video.
+        video_url:
+          type: string
+          description: Highest-bitrate video stream, for videos and GIFs.
+        width:
+          type: integer
+        height:
+          type: integer
+    Tweet:
+      type: object
+      required: [id, url, text, reply_count, retweet_count, like_count, quote_count, bookmark_count]
+      properties:
+        id:
+          type: string
+          example: "20"
+        url:
+          type: string
+          example: https://x.com/jack/status/20
+        text:
+          type: string
+          description: Full text; for a retweet, the retweeted tweet's text.
+        lang:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        author:
+          $ref: "#/components/schemas/User"
+        reply_count:
+          type: integer
+        retweet_count:
+          type: integer
+        like_count:
+          type: integer
+        quote_count:
+          type: integer
+        bookmark_count:
+          type: integer
+        view_count:
+          type: integer
+          description: Absent when X withheld the number.
+        in_reply_to_id:
+          type: string
+        hashtags:
+          type: array
+          items:
+            type: string
+        media:
+          type: array
+          items:
+            $ref: "#/components/schemas/Media"
+        quoted:
+          $ref: "#/components/schemas/Tweet"
+        retweeted:
+          $ref: "#/components/schemas/Tweet"
+        raw:
+          $ref: "#/components/schemas/Raw"
+    TweetPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tweet"
+        next_cursor:
+          type: string
+    UserPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        next_cursor:
+          type: string
+    Raw:
+      type: object
+      additionalProperties: true
+      description: The object X sent, unmodified; its shape is X's and changes without notice.
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [bad_request, unauthorized, login_required, not_found, rate_limited, upstream_error, session_unusable, timeout]
+            message:
+              type: string
+            retry_after:
+              type: integer
+              description: Seconds until X's rate-limit window resets, when known.
+  responses:
+    BadRequest:
+      description: A parameter is missing or invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: The server requires a bearer token (`--token`) and none or a wrong one was sent.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    LoginRequired:
+      description: The call needs a logged-in session and the server runs as a guest.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: No such user or tweet, or it is not visible to the server's session.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: X rate-limited the server's session.
+      headers:
+        Retry-After:
+          description: Seconds until the window resets, when X said.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UpstreamError:
+      description: X answered with an error, or refused the connection (often Cloudflare; try `--chrome`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    SessionUnusable:
+      description: X rejected the server's session (expired, locked or suspended); re-export the cookies.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Timeout:
+      description: X did not answer within the server's `--timeout`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

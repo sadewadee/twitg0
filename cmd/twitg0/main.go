@@ -47,6 +47,8 @@ Usage:
   twitg0 [flags] search [-n N] [-top] [-users] <query>
                                            search tweets or users (needs --cookies)
   twitg0 [flags] check                     test which transport x.com lets through
+  twitg0 [flags] serve [-addr A] [-token T]
+                                           REST API with OpenAPI docs at /docs
   twitg0 version
 
 Flags:
@@ -82,7 +84,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 	fs.StringVar(&g.proxy, "proxy", "", "proxy URL, e.g. socks5://127.0.0.1:1080")
 	fs.BoolVar(&g.chrome, "chrome", false, "send Chrome's TLS and HTTP/2 fingerprint (helps against Cloudflare 403s)")
 	fs.BoolVar(&g.json, "json", false, "print the raw JSON X sent instead of a summary")
-	fs.DurationVar(&g.timeout, "timeout", time.Minute, "give up after this long")
+	fs.DurationVar(&g.timeout, "timeout", time.Minute, "give up after this long (per request with serve)")
 	fs.Usage = func() {
 		fmt.Fprint(errOut, usage)
 		fs.PrintDefaults()
@@ -97,10 +99,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 		fs.Usage()
 		return errUsage
 	}
+	cmd, rest := fs.Arg(0), fs.Args()[1:]
+	if cmd == "serve" {
+		return runServe(ctx, g, rest, errOut, extra)
+	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 
-	cmd, rest := fs.Arg(0), fs.Args()[1:]
 	switch cmd {
 	case "version":
 		fmt.Fprintln(out, "twitg0", currentVersion())
@@ -174,6 +179,31 @@ func parseSub(cmd string, in []string, errOut io.Writer) (subArgs, error) {
 	}
 	a.args = fs.Args()
 	return a, nil
+}
+
+// runServe starts the REST bridge; it runs until ctx ends (Ctrl-C).
+func runServe(ctx context.Context, g globals, args []string, errOut io.Writer, extra []twitg0.Option) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address; the default only accepts this machine")
+	token := fs.String("token", os.Getenv("TWITG0_TOKEN"), "require \"Authorization: Bearer <token>\" on /v1 (default $TWITG0_TOKEN)")
+	fs.Usage = func() {
+		fmt.Fprintln(errOut, "usage: twitg0 [flags] serve [-addr A] [-token T]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		if err == nil {
+			fs.Usage()
+		}
+		return errUsage
+	}
+	actx, cancel := context.WithTimeout(ctx, g.timeout)
+	c, err := newClient(actx, g, extra)
+	cancel()
+	if err != nil {
+		return err
+	}
+	return serve(ctx, c, *addr, *token, g.timeout, errOut)
 }
 
 func currentVersion() string {

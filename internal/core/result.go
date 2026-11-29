@@ -59,6 +59,12 @@ func EmptyResult[T any]() *Result[T] { return &Result[T]{} }
 // Len is the number of items on this page.
 func (r *Result[T]) Len() int { return len(r.Items) }
 
+// Buffered returns the items X sent beyond count, which Next serves before
+// it makes another request. NextCursor points past them, so a stateless
+// consumer - an HTTP bridge handing the cursor to its own client - must
+// pass them on with Items or they are lost.
+func (r *Result[T]) Buffered() []T { return append([]T(nil), r.overflow...) }
+
 // Next returns the following page: buffered surplus first, then the network.
 // It returns an empty page when there is nothing more.
 func (r *Result[T]) Next(ctx context.Context) (*Result[T], error) {
