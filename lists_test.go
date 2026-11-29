@@ -1,0 +1,302 @@
+package twitg0
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+const listJSON = `{"id_str":"55","name":"Gophers","description":"go people","created_at":1700000000000,
+ "mode":"Private","member_count":3,"subscriber_count":2,"following":true,"is_member":false,"muting":true,"pinning":true,
+ "default_banner_media":{"media_info":{"original_img_url":"default.png"}}}`
+
+func listCell(list string) string {
+	return `{"entryId":"cell","item":{"itemContent":{"itemType":"TimelineTwitterList","list":` + list + `}}}`
+}
+
+func listModule(entryID string, cells ...string) string {
+	return `{"entryId":"` + entryID + `","content":{"entryType":"TimelineTimelineModule","items":[` + strings.Join(cells, ",") + `]}}`
+}
+
+func listNames(lists []*List) string {
+	names := make([]string, len(lists))
+	for i, l := range lists {
+		names[i] = l.Name
+	}
+	return strings.Join(names, ",")
+}
+
+func TestGetList(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+
+	fx.on("/ListByRestId?", `{"data":{"list":`+listJSON+`}}`)
+	l, err := c.GetList(ctx, "55")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.ID != "55" || l.Name != "Gophers" || l.Description != "go people" || l.Mode != "Private" ||
+		l.MemberCount != 3 || l.SubscriberCount != 2 || !l.Following || l.IsMember || !l.Muting || !l.Pinning {
+		t.Fatalf("bad list: %+v", l)
+	}
+	if l.Banner["original_img_url"] != "default.png" || l.DefaultBanner["original_img_url"] != "default.png" {
+		t.Errorf("banner = %v default = %v", l.Banner, l.DefaultBanner)
+	}
+	if got := l.CreatedAtTime(); got.Unix() != 1700000000 {
+		t.Errorf("created at %v", got)
+	}
+	if l.String() != `<List id="55">` {
+		t.Errorf("String() = %s", l)
+	}
+	blcWantVars(t, fx.last("/ListByRestId?"), `{"listId":"55"}`)
+
+	// Seconds, a v1.1-style string and a custom banner.
+	fx.on("/ListByRestId?", `{"data":{"list":{"id_str":"55","name":"","created_at":1700000000,
+	 "default_banner_media":{"media_info":{"original_img_url":"default.png"}},
+	 "custom_banner_media":{"media_info":{"original_img_url":"custom.png"}}}}}`)
+	if err = l.Update(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.Name != "" || l.CreatedAtTime().Unix() != 1700000000 || l.Banner["original_img_url"] != "custom.png" ||
+		l.DefaultBanner["original_img_url"] != "default.png" {
+		t.Fatalf("after Update: %+v", l)
+	}
+	str := newList(c, map[string]any{"id_str": "1", "name": "n", "created_at": "Thu Feb 11 18:04:38 +0000 2010"})
+	if str.CreatedAtTime().Year() != 2010 || !newList(c, map[string]any{"id_str": "1", "name": "n"}).CreatedAtTime().IsZero() {
+		t.Errorf("string created_at: %v", str.CreatedAtTime())
+	}
+
+	// A deleted or unknown id gets a shell with the id and nothing else.
+	for _, body := range []string{`{"data":{"list":{"id_str":"55"}}}`, `{"data":{"list":{}}}`, `{"data":{}}`} {
+		fx.on("/ListByRestId?", body)
+		if _, err = c.GetList(ctx, "55"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: want ErrNotFound, got %v", body, err)
+		}
+	}
+}
+
+func TestListMutations(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	fx.on("POST https://x.com/i/api/graphql/", `{"data":{"list":`+listJSON+`}}`)
+
+	l, err := c.CreateList(ctx, "Gophers", "go people", true)
+	if err != nil || l.ID != "55" {
+		t.Fatalf("created %v err=%v", l, err)
+	}
+	call := fx.last("/CreateList")
+	blcWantVars(t, call, `{"isPrivate":true,"name":"Gophers","description":"go people"}`)
+	if !strings.Contains(call.Body, `"features":{`) {
+		t.Errorf("no features in %s", call.Body)
+	}
+
+	// Only what was set is sent, and an explicit "" / false counts as set.
+	if _, err = l.Edit(ctx, EditListOptions{Name: "Rustaceans"}); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/UpdateList"), `{"listId":"55","name":"Rustaceans"}`)
+	empty, public := "", false
+	if _, err = c.EditList(ctx, "55", EditListOptions{Description: &empty, IsPrivate: &public}); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/UpdateList"), `{"listId":"55","description":"","isPrivate":false}`)
+
+	if l, err = l.AddMember(ctx, "9"); err != nil || l.MemberCount != 3 {
+		t.Fatalf("add member: %v err=%v", l, err)
+	}
+	blcWantVars(t, fx.last("/ListAddMember"), `{"listId":"55","userId":"9"}`)
+	if _, err = l.RemoveMember(ctx, "9"); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/ListRemoveMember"), `{"listId":"55","userId":"9"}`)
+
+	fx.on("/ListRemoveMember", `{"errors":[{"message":"not a member"}],"data":{}}`)
+	if _, err = l.RemoveMember(ctx, "9"); !errors.Is(err, ErrTwitter) || !strings.Contains(err.Error(), "not a member") {
+		t.Fatalf("want the body error, got %v", err)
+	}
+	fx.on("/ListAddMember", `{"data":{"list":{"id_str":"55"}}}`)
+	if _, err = l.AddMember(ctx, "9"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+
+	fx.on("POST https://x.com/i/api/graphql/", `{"data":{"done":"Done"}}`)
+	if err = l.EditBanner(ctx, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/EditListBanner"), `{"listId":"55","mediaId":"m1"}`)
+	if err = l.DeleteBanner(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/DeleteListBanner"), `{"listId":"55"}`)
+	if err = c.DeleteList(ctx, "55"); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/DeleteList"), `{"listId":"55"}`)
+
+	fx.on("/DeleteList", `{"errors":[{"message":"no such list"}],"data":{}}`)
+	if err = c.DeleteList(ctx, "55"); !errors.Is(err, ErrTwitter) || !strings.Contains(err.Error(), "no such list") {
+		t.Fatalf("want the body error, got %v", err)
+	}
+}
+
+func TestGetLists(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	named := func(id, name string) string { return `{"id_str":"` + id + `","name":"` + name + `"}` }
+
+	fx.on("/ListsManagementPageTimeline?", blcTimeline(
+		listModule("list-to-follow-module-1", listCell(named("1", "suggested"))),
+		listModule("owned-subscribed-list-module-1",
+			listCell(named("2", "mine")),
+			listCell(`{"id_str":"3"}`), // unresolved shell
+			`{"entryId":"empty-state","item":{"itemContent":{"itemType":"TimelineMessagePrompt"}}}`,
+			listCell(named("4", "followed")),
+			listCell(named("5", "another"))),
+		blcCursorEntry("cursor-bottom-1", "CUR")))
+	page, err := c.GetLists(ctx, 2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listNames(page.Items) != "mine,followed" || page.NextCursor != "CUR" {
+		t.Fatalf("lists = %s next=%q", listNames(page.Items), page.NextCursor)
+	}
+	blcWantVars(t, fx.last("/ListsManagementPageTimeline?"), `{"count":2}`)
+	if page, err = page.Next(ctx); err != nil || listNames(page.Items) != "another" {
+		t.Fatalf("overflow = %v err=%v", page, err)
+	}
+
+	// Without the entry ids the second module is the one.
+	fx.on("/ListsManagementPageTimeline?", blcTimeline(
+		listModule("a", listCell(named("1", "suggested"))),
+		listModule("b", listCell(named("2", "mine")))))
+	if page, err = c.GetLists(ctx, 100, "CUR"); err != nil || listNames(page.Items) != "mine" || page.NextCursor != "" {
+		t.Fatalf("fallback = %v err=%v", page, err)
+	}
+	blcWantVars(t, fx.last("/ListsManagementPageTimeline?"), `{"count":100,"cursor":"CUR"}`)
+
+	// A page without lists still hands its cursor on.
+	fx.on("/ListsManagementPageTimeline?", blcTimeline(
+		listModule("list-to-follow-module-1", listCell(named("1", "suggested"))),
+		blcCursorEntry("cursor-bottom-1", "CUR2")))
+	if page, err = c.GetLists(ctx, 100, ""); err != nil || page.Len() != 0 || page.NextCursor != "CUR2" {
+		t.Fatalf("padding page = %v err=%v", page, err)
+	}
+
+	// A viewer shell plus an error is a failure, not "you own no lists".
+	fx.on("/ListsManagementPageTimeline?", `{"data":{"viewer":{"list_management_timeline":{}}},
+	 "errors":[{"code":214,"message":"BadRequest: DecodeException"}]}`)
+	_, err = c.GetLists(ctx, 100, "")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != 214 || !strings.Contains(apiErr.Message, "DecodeException") {
+		t.Fatalf("want code 214, got %v", err)
+	}
+}
+
+func TestGetListTweets(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	sub := func(id string) string {
+		return `{"entryId":"list-conversation-1-tweet-` + id + `","item":{"itemContent":{"tweet_results":{"result":` +
+			blcTweetResult(id, "") + `}}}}`
+	}
+	fx.on("/ListLatestTweetsTimeline?", blcTimeline(
+		blcTweetEntry("tweet-1", "1"),
+		`{"entryId":"list-conversation-1","content":{"items":[`+sub("2")+`,`+sub("3")+`],
+		 "metadata":{"conversationMetadata":{"allTweetIds":["2","3","4"]}}}}`,
+		`{"entryId":"promoted-tweet-9","content":{}}`,
+		blcCursorEntry("cursor-top-1", "TOP"), blcCursorEntry("cursor-bottom-1", "BOT")))
+
+	l := newList(c, map[string]any{"id_str": "55", "name": "Gophers"})
+	page, err := l.GetTweets(ctx, 20, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blcTweetIDs(page.Items) != "1,2,3" || page.NextCursor != "BOT" {
+		t.Fatalf("tweets = %s next=%q", blcTweetIDs(page.Items), page.NextCursor)
+	}
+	if page.Items[0].ConversationIDs != nil || strings.Join(page.Items[1].ConversationIDs, ",") != "2,3,4" ||
+		strings.Join(page.Items[2].ConversationIDs, ",") != "2,3,4" {
+		t.Errorf("conversation ids = %v / %v", page.Items[0].ConversationIDs, page.Items[1].ConversationIDs)
+	}
+	if _, err = page.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/ListLatestTweetsTimeline?"), `{"listId":"55","count":20,"cursor":"BOT"}`)
+
+	fx.on("/ListLatestTweetsTimeline?", `{"data":{"list":{}}}`)
+	if _, err = c.GetListTweets(ctx, "0", 20, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+	if page, err = c.GetListTweets(ctx, "55", 20, "BOT"); err != nil || page.Len() != 0 {
+		t.Fatalf("a page past the end: %v err=%v", page, err)
+	}
+}
+
+func TestListUsers(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	user := func(id string) string {
+		return `{"entryId":"user-` + id + `","content":{"itemContent":{"user_results":{"result":{"rest_id":"` + id + `"}}}}}`
+	}
+	body := blcTimeline(user("1"),
+		`{"entryId":"user-2","content":{"itemContent":{"user_results":{}}}}`, // unresolved
+		user("3"), blcCursorEntry("cursor-bottom-1", "CUR"), blcCursorEntry("cursor-top-1", "TOP"))
+	fx.on("/ListMembers?", body)
+	fx.on("/ListSubscribers?", body)
+
+	page, err := c.GetListMembers(ctx, "55", 20, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Len() != 2 || page.Items[0].ID != "1" || page.Items[1].ID != "3" || page.NextCursor != "CUR" {
+		t.Fatalf("members = %v next=%q", page.Items, page.NextCursor)
+	}
+	blcWantVars(t, fx.last("/ListMembers?"), `{"listId":"55","count":20}`)
+
+	// Next stays on the endpoint the walk started on.
+	if page, err = c.GetListSubscribers(ctx, "55", 20, ""); err != nil || page.Len() != 2 {
+		t.Fatalf("subscribers = %v err=%v", page, err)
+	}
+	if _, err = page.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	blcWantVars(t, fx.last("/ListSubscribers?"), `{"listId":"55","count":20,"cursor":"CUR"}`)
+	if fx.count("/ListMembers?") != 1 || fx.count("/ListSubscribers?") != 2 {
+		t.Errorf("requests: members=%d subscribers=%d", fx.count("/ListMembers?"), fx.count("/ListSubscribers?"))
+	}
+
+	// The last page has no bottom cursor.
+	fx.on("/ListMembers?", blcTimeline(user("1")))
+	if page, err = c.GetListMembers(ctx, "55", 20, ""); err != nil || page.Len() != 1 || page.NextCursor != "" {
+		t.Fatalf("last page = %v err=%v", page, err)
+	}
+}
+
+func TestSearchList(t *testing.T) {
+	c, fx := newTestClient(t)
+	ctx := context.Background()
+	fx.onFunc("/SearchTimeline?", func(call fakeCall) (int, string) {
+		if strings.Contains(call.Query["variables"], "CUR") {
+			return 200, `{"data":{"timeline":{"instructions":[
+			 {"type":"TimelineAddToModule","moduleItems":[` + listCell(`{"id_str":"3","name":"three"}`) + `]},
+			 {"type":"TimelineAddEntries","entries":[` + blcCursorEntry("cursor-bottom-1", "CUR2") + `]}]}}}`
+		}
+		return 200, blcTimeline(
+			listModule("list-search-0", listCell(`{"id_str":"1","name":"one"}`), listCell(`{"id_str":"9"}`),
+				listCell(`{"id_str":"2","name":"two"}`)),
+			blcCursorEntry("cursor-bottom-1", "CUR"))
+	})
+	page, err := c.SearchList(ctx, "go", 20, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listNames(page.Items) != "one,two" || page.NextCursor != "CUR" {
+		t.Fatalf("lists = %s next=%q", listNames(page.Items), page.NextCursor)
+	}
+	blcWantVars(t, fx.last("/SearchTimeline?"),
+		`{"rawQuery":"go","count":20,"querySource":"typed_query","product":"Lists","withGrokTranslatedBio":true}`)
+	if page, err = page.Next(ctx); err != nil || listNames(page.Items) != "three" || page.NextCursor != "CUR2" {
+		t.Fatalf("second page = %v err=%v", page, err)
+	}
+}
