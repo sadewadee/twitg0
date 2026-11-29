@@ -348,7 +348,7 @@ func (c *Client) GetLatestTimeline(ctx context.Context, count int, seenTweetIDs 
 // GetTweets reads one tab of the user's profile; see Client.GetUserTweets.
 func (u *User) GetTweets(ctx context.Context, tweetType TweetType, count int) (*Result[*Tweet], error) {
 	if u.client == nil {
-		return nil, errTweetReadDetached
+		return nil, errDetached
 	}
 	return u.client.GetUserTweets(ctx, u.ID, tweetType, count, "")
 }
@@ -356,7 +356,7 @@ func (u *User) GetTweets(ctx context.Context, tweetType TweetType, count int) (*
 // GetHighlightsTweets reads the Highlights tab of the user's profile.
 func (u *User) GetHighlightsTweets(ctx context.Context, count int, cursor string) (*Result[*Tweet], error) {
 	if u.client == nil {
-		return nil, errTweetReadDetached
+		return nil, errDetached
 	}
 	return u.client.GetUserHighlightsTweets(ctx, u.ID, count, cursor)
 }

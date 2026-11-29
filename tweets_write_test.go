@@ -453,8 +453,8 @@ func TestPollVote(t *testing.T) {
 	if _, err = (&Poll{client: c}).Vote(ctx, "1"); err == nil {
 		t.Error("a poll without a tweet voted")
 	}
-	if _, err = (&Poll{Tweet: tweet}).Vote(ctx, "1"); !errors.Is(err, errTweetWriteDetached) {
-		t.Errorf("want errTweetWriteDetached, got %v", err)
+	if _, err = (&Poll{Tweet: tweet}).Vote(ctx, "1"); !errors.Is(err, errDetached) {
+		t.Errorf("want errDetached, got %v", err)
 	}
 	if fx.count("capi/passthrough/1") != before {
 		t.Error("request sent by an unusable poll")
@@ -522,13 +522,13 @@ func TestTweetWriteMethods(t *testing.T) {
 	}
 
 	detached := &Tweet{ID: "5"}
-	if err := detached.Delete(ctx); !errors.Is(err, errTweetWriteDetached) {
-		t.Errorf("want errTweetWriteDetached, got %v", err)
+	if err := detached.Delete(ctx); !errors.Is(err, errDetached) {
+		t.Errorf("want errDetached, got %v", err)
 	}
-	if _, err := detached.Reply(ctx, "x", nil); !errors.Is(err, errTweetWriteDetached) {
-		t.Errorf("want errTweetWriteDetached, got %v", err)
+	if _, err := detached.Reply(ctx, "x", nil); !errors.Is(err, errDetached) {
+		t.Errorf("want errDetached, got %v", err)
 	}
-	if err := (&ScheduledTweet{ID: "1"}).Delete(ctx); !errors.Is(err, errTweetWriteDetached) {
-		t.Errorf("want errTweetWriteDetached, got %v", err)
+	if err := (&ScheduledTweet{ID: "1"}).Delete(ctx); !errors.Is(err, errDetached) {
+		t.Errorf("want errDetached, got %v", err)
 	}
 }

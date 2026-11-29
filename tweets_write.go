@@ -2,7 +2,6 @@ package twitg0
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -24,8 +23,6 @@ var tweetWriteConversationModes = map[ConversationControl]string{
 	ConversationVerified:  "Verified",
 	ConversationMentioned: "ByInvitation",
 }
-
-var errTweetWriteDetached = errors.New("twitg0: this object is not attached to a client")
 
 // CreateTweetOptions are the optional parts of CreateTweet; the zero value
 // (or nil) posts plain text.
@@ -292,7 +289,7 @@ func (c *Client) Vote(ctx context.Context, selectedChoice, cardURI, tweetID, car
 // a label is translated.
 func (p *Poll) Vote(ctx context.Context, choice string) (*Poll, error) {
 	if p.client == nil {
-		return nil, errTweetWriteDetached
+		return nil, errDetached
 	}
 	if p.Tweet == nil {
 		return nil, fmt.Errorf("twitg0: the poll is not attached to a tweet; use Client.Vote")
@@ -360,7 +357,7 @@ func (s *ScheduledTweet) ExecuteAtTime() time.Time {
 // Delete cancels the scheduled tweet.
 func (s *ScheduledTweet) Delete(ctx context.Context) error {
 	if s.client == nil {
-		return errTweetWriteDetached
+		return errDetached
 	}
 	return s.client.DeleteScheduledTweet(ctx, s.ID)
 }
@@ -370,7 +367,7 @@ func (s *ScheduledTweet) String() string { return `<ScheduledTweet id="` + s.ID 
 // tweetWrite runs one of the Client's by-id mutations on the tweet.
 func (t *Tweet) tweetWrite(ctx context.Context, do func(*Client, context.Context, string) error, id string) error {
 	if t.client == nil {
-		return errTweetWriteDetached
+		return errDetached
 	}
 	return do(t.client, ctx, id)
 }
@@ -419,7 +416,7 @@ func (t *Tweet) Unpin(ctx context.Context) error {
 // Reply posts a reply to the tweet; opts.ReplyTo is set for you.
 func (t *Tweet) Reply(ctx context.Context, text string, opts *CreateTweetOptions) (*Tweet, error) {
 	if t.client == nil {
-		return nil, errTweetWriteDetached
+		return nil, errDetached
 	}
 	var o CreateTweetOptions
 	if opts != nil {

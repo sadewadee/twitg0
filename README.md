@@ -25,7 +25,7 @@ for err == nil && page.Len() > 0 {
 go get github.com/sadewadee/twitg0
 ```
 
-Go 1.24+. One dependency (`golang.org/x/net`, for HTML parsing).
+Go 1.24+. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
 
 ## Why Go
 
@@ -84,13 +84,41 @@ Stop on an empty page, not on an empty cursor.
 
 ## Cloudflare 403s and TLS fingerprints
 
-Some X edges reject non-browser TLS fingerprints with a `403` HTML page (the v1.1 endpoints most of all). The transport is pluggable for exactly this reason: pass anything with a `Do(*http.Request)` method — for example a uTLS-based client that impersonates Chrome.
+Some X edges answer `403` with a Cloudflare HTML page to clients that do not look like a browser at the TLS layer. The optional `impersonate` package sends Chrome's ClientHello instead of Go's:
 
 ```go
-client, _ := twitg0.New(twitg0.WithHTTPClient(myImpersonatingClient))
+import "github.com/sadewadee/twitg0/impersonate"
+
+chrome, _ := impersonate.Chrome() // or impersonate.Chrome(impersonate.WithProxy("socks5://127.0.0.1:1080"))
+client, _ := twitg0.New(twitg0.WithHTTPClient(chrome))
 ```
 
-Proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`.
+Find out whether you need it — the answer depends on your machine and network:
+
+```bash
+go run ./examples/impersonate
+```
+
+It runs the same calls through both transports and prints which ones X lets through. Two limits worth knowing: only the TLS layer is imitated (not Chrome's HTTP/2 settings and header order), and no fingerprint helps when the block is on the IP address, as it often is for datacenter ranges.
+
+The transport is an interface, so any client with a `Do(*http.Request)` method plugs in the same way. Without `impersonate`, proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`.
+
+## What is covered
+
+| Area | Calls |
+| --- | --- |
+| Search | `SearchTweet`, `SearchUser`, `SearchTweetsByDate`, `BuildQuery` |
+| Tweets | `GetTweetByID` (with replies and thread), `GetTweetsByIDs`, `CreateTweet` (replies, polls, media, long posts, communities), `DeleteTweet`, like / retweet / pin, scheduled tweets |
+| Timelines | `GetTimeline`, `GetLatestTimeline`, `GetUserTweets`, `GetUserHighlightsTweets`, `GetUserMentions` |
+| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Stream.Download` |
+| Users | lookup, follow / block / mute, followers / following (and ids), `UpdateProfile` |
+| Direct messages | `SendDM`, history, inbox, reactions, groups |
+| Lists, bookmarks, communities | create / edit / delete, members, timelines, folders |
+| Trends, geo, notifications | `GetTrends`, `GetPlaceTrends`, `SearchGeo`, `GetNotifications` |
+| Streaming | `GetStreamingSession` — live tweet engagement and DM events |
+| Spaces | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
+
+Not ported from twifork: password login (X retired it), the captcha-solver account unlock, video subtitles, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
 
 ## Protect your account
 

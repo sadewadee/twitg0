@@ -2,13 +2,10 @@ package twitg0
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 )
-
-var errTweetReadDetached = errors.New("twitg0: this object is not attached to a client")
 
 // tweetReadDisplayType is the tweetDisplayType of an entry: its own, or for
 // a conversation module that of the first item carrying one.
@@ -365,7 +362,7 @@ func (n *CommunityNote) String() string { return `<CommunityNote id="` + n.ID + 
 // Update re-fetches the note in place.
 func (n *CommunityNote) Update(ctx context.Context) error {
 	if n.client == nil {
-		return errTweetReadDetached
+		return errDetached
 	}
 	fresh, err := n.client.GetCommunityNote(ctx, n.ID)
 	if err != nil {
@@ -395,7 +392,7 @@ func (c *Client) GetCommunityNote(ctx context.Context, noteID string) (*Communit
 // GetRetweeters lists the users who retweeted the tweet.
 func (t *Tweet) GetRetweeters(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	if t.client == nil {
-		return nil, errTweetReadDetached
+		return nil, errDetached
 	}
 	return t.client.GetRetweeters(ctx, t.ID, count, cursor)
 }
@@ -403,7 +400,7 @@ func (t *Tweet) GetRetweeters(ctx context.Context, count int, cursor string) (*R
 // GetFavoriters lists the users who liked the tweet.
 func (t *Tweet) GetFavoriters(ctx context.Context, count int, cursor string) (*Result[*User], error) {
 	if t.client == nil {
-		return nil, errTweetReadDetached
+		return nil, errDetached
 	}
 	return t.client.GetFavoriters(ctx, t.ID, count, cursor)
 }
@@ -411,7 +408,7 @@ func (t *Tweet) GetFavoriters(ctx context.Context, count int, cursor string) (*R
 // GetSimilarTweets returns tweets similar to this one (X Premium only).
 func (t *Tweet) GetSimilarTweets(ctx context.Context) ([]*Tweet, error) {
 	if t.client == nil {
-		return nil, errTweetReadDetached
+		return nil, errDetached
 	}
 	return t.client.GetSimilarTweets(ctx, t.ID)
 }
@@ -419,7 +416,7 @@ func (t *Tweet) GetSimilarTweets(ctx context.Context) ([]*Tweet, error) {
 // Update re-fetches the tweet in place, conversation included.
 func (t *Tweet) Update(ctx context.Context) error {
 	if t.client == nil {
-		return errTweetReadDetached
+		return errDetached
 	}
 	fresh, err := t.client.GetTweetByID(ctx, t.ID, "")
 	if err != nil {
