@@ -110,7 +110,7 @@ The transport is an interface, so any client with a `Do(*http.Request)` method p
 | Search | `SearchTweet`, `SearchUser`, `SearchTweetsByDate`, `BuildQuery` |
 | Tweets | `GetTweetByID` (with replies and thread), `GetTweetsByIDs`, `CreateTweet` (replies, polls, media, long posts, communities), `DeleteTweet`, like / retweet / pin, scheduled tweets |
 | Timelines | `GetTimeline`, `GetLatestTimeline`, `GetUserTweets`, `GetUserHighlightsTweets`, `GetUserMentions` |
-| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Stream.Download` |
+| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Media.GetSubtitles`, `Stream.Download` |
 | Users | lookup, follow / block / mute, followers / following (and ids), `UpdateProfile` |
 | Direct messages | `SendDM`, history, inbox, reactions, groups |
 | Lists, bookmarks, communities | create / edit / delete, members, timelines, folders |
@@ -118,7 +118,7 @@ The transport is an interface, so any client with a `Do(*http.Request)` method p
 | Streaming | `GetStreamingSession` — live tweet engagement and DM events |
 | Spaces | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
 
-Not ported from twifork: password login (X retired it), the captcha-solver account unlock, video subtitles, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
+Not supported: password login (X retired it), the captcha-solver account unlock, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
 
 ## Protect your account
 
