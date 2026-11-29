@@ -78,7 +78,8 @@ func timelineSameAuthor(t *Tweet, tweets []*Tweet) bool {
 }
 
 // GetUserTweets reads one tab of a user's profile. Pass "" as cursor for the
-// first page and use Result.Next / Result.Previous for the others.
+// first page and use Result.Next / Result.Previous for the others; a count
+// of 0 asks for 40.
 //
 // Tweets that arrive in a conversation module carry the rest of the module
 // in Replies (and in Thread when the user wrote all of it) and the module's
@@ -88,12 +89,13 @@ func timelineSameAuthor(t *Tweet, tweets []*Tweet) bool {
 // It returns ErrUserUnavailable for a protected, suspended or deactivated
 // account.
 func (c *Client) GetUserTweets(ctx context.Context, userID string, tweetType TweetType, count int, cursor string) (*Result[*Tweet], error) {
-	if s := string(tweetType); s != "" {
-		tweetType = TweetType(strings.ToUpper(s[:1]) + strings.ToLower(s[1:]))
-	}
+	tweetType = TweetType(searchCapitalize(string(tweetType)))
 	endpoint, ok := timelineUserTweetsEndpoints[tweetType]
 	if !ok {
 		return nil, fmt.Errorf("twitg0: invalid tweet type %q; expected one of Tweets, Replies, Media, Likes", tweetType)
+	}
+	if count <= 0 {
+		count = 40
 	}
 	v := vars{
 		"userId":                                 userID,
@@ -243,8 +245,16 @@ func (c *Client) GetUserTweets(ctx context.Context, userID string, tweetType Twe
 	}), nil
 }
 
-// GetUserHighlightsTweets reads the Highlights tab of a user's profile.
+// GetUserHighlightsTweets reads the Highlights tab of a user's profile; a
+// count of 0 asks for 20.
+//
+// Every tweet entry of the page yields an item, in X's order: the item of an
+// entry X sent without a readable tweet (a tombstone, a withheld tweet) is
+// nil, so check before use.
 func (c *Client) GetUserHighlightsTweets(ctx context.Context, userID string, count int, cursor string) (*Result[*Tweet], error) {
+	if count <= 0 {
+		count = 20
+	}
 	v := vars{
 		"userId":                 userID,
 		"count":                  count,
@@ -262,27 +272,32 @@ func (c *Client) GetUserHighlightsTweets(ctx context.Context, userID string, cou
 	if instruction == nil {
 		return emptyResult[*Tweet](), nil
 	}
-	entries := getSlice(instruction, "entries")
+	var next, prev string
 	var tweets []*Tweet
-	for _, entry := range entries {
-		if strings.HasPrefix(getStr(entry, "entryId"), "tweet") {
-			if t := tweetFromData(c, entry); t != nil {
-				tweets = append(tweets, t)
-			}
+	for _, entry := range getSlice(instruction, "entries") {
+		switch id := getStr(entry, "entryId"); {
+		case strings.HasPrefix(id, "tweet"):
+			tweets = append(tweets, tweetFromData(c, entry))
+		case strings.HasPrefix(id, "cursor-top"):
+			prev = getStr(entry, "content", "value")
+		case strings.HasPrefix(id, "cursor-bottom"):
+			next = getStr(entry, "content", "value")
 		}
 	}
 	// X treats count as a hint on this endpoint too; newResult trims and
 	// hands the surplus back through Next.
-	return newResult(tweets, count, timelineCursor(entries, "bottom"), timelineCursor(entries, "top"),
-		func(ctx context.Context, cur string) (*Result[*Tweet], error) {
-			return c.GetUserHighlightsTweets(ctx, userID, count, cur)
-		}), nil
+	return newResult(tweets, count, next, prev, func(ctx context.Context, cur string) (*Result[*Tweet], error) {
+		return c.GetUserHighlightsTweets(ctx, userID, count, cur)
+	}), nil
 }
 
 // homeTimeline reads one of the two home tabs. With expandModules the tweets
 // inside conversation modules are returned as well, each tagged with the
 // module's ConversationIDs; without it only stand-alone tweet entries are.
-func (c *Client) homeTimeline(ctx context.Context, endpoint string, expandModules bool, count int, seenTweetIDs []string, cursor string) (*Result[*Tweet], error) {
+func (c *Client) homeTimeline(ctx context.Context, endpoint string, expandModules bool, seenTweetIDs []string, count int, cursor string) (*Result[*Tweet], error) {
+	if count <= 0 {
+		count = 20
+	}
 	if seenTweetIDs == nil {
 		seenTweetIDs = []string{} // X wants a list, not null
 	}
@@ -328,29 +343,29 @@ func (c *Client) homeTimeline(ctx context.Context, endpoint string, expandModule
 	// X ignores count on the home timeline - it keeps returning ~28 whatever
 	// was asked for - so newResult trims and buffers the surplus.
 	return newResult(tweets, count, lastCursor(items), "", func(ctx context.Context, cur string) (*Result[*Tweet], error) {
-		return c.homeTimeline(ctx, endpoint, expandModules, count, seenTweetIDs, cur)
+		return c.homeTimeline(ctx, endpoint, expandModules, seenTweetIDs, count, cur)
 	}), nil
 }
 
 // GetTimeline reads Home -> For You. seenTweetIDs may be nil; it tells X
-// which tweets the reader has already been shown.
-func (c *Client) GetTimeline(ctx context.Context, count int, seenTweetIDs []string, cursor string) (*Result[*Tweet], error) {
-	return c.homeTimeline(ctx, gqlHomeTimeline, false, count, seenTweetIDs, cursor)
+// which tweets the reader has already been shown. A count of 0 asks for 20.
+func (c *Client) GetTimeline(ctx context.Context, seenTweetIDs []string, count int, cursor string) (*Result[*Tweet], error) {
+	return c.homeTimeline(ctx, gqlHomeTimeline, false, seenTweetIDs, count, cursor)
 }
 
-// GetLatestTimeline reads Home -> Following. seenTweetIDs may be nil. Tweets
-// that arrive inside a conversation module are returned individually, with
-// ConversationIDs set.
-func (c *Client) GetLatestTimeline(ctx context.Context, count int, seenTweetIDs []string, cursor string) (*Result[*Tweet], error) {
-	return c.homeTimeline(ctx, gqlHomeLatestTimeline, true, count, seenTweetIDs, cursor)
+// GetLatestTimeline reads Home -> Following. seenTweetIDs may be nil; a
+// count of 0 asks for 20. Tweets that arrive inside a conversation module
+// are returned individually, with ConversationIDs set.
+func (c *Client) GetLatestTimeline(ctx context.Context, seenTweetIDs []string, count int, cursor string) (*Result[*Tweet], error) {
+	return c.homeTimeline(ctx, gqlHomeLatestTimeline, true, seenTweetIDs, count, cursor)
 }
 
 // GetTweets reads one tab of the user's profile; see Client.GetUserTweets.
-func (u *User) GetTweets(ctx context.Context, tweetType TweetType, count int) (*Result[*Tweet], error) {
+func (u *User) GetTweets(ctx context.Context, tweetType TweetType, count int, cursor string) (*Result[*Tweet], error) {
 	if u.client == nil {
 		return nil, errDetached
 	}
-	return u.client.GetUserTweets(ctx, u.ID, tweetType, count, "")
+	return u.client.GetUserTweets(ctx, u.ID, tweetType, count, cursor)
 }
 
 // GetHighlightsTweets reads the Highlights tab of the user's profile.

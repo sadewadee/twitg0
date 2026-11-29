@@ -211,23 +211,55 @@ func TestUploadMediaStopsOnAppendError(t *testing.T) {
 func TestUploadMediaArguments(t *testing.T) {
 	c, fx := newTestClient(t)
 	ctx := context.Background()
-	cases := map[string]struct {
-		data []byte
-		opts *UploadMediaOptions
-	}{
-		"empty":                {nil, nil},
-		"undetectable":         {[]byte("just some text"), nil},
-		"gif wait no category": {[]byte("GIF89a..."), &UploadMediaOptions{WaitForCompletion: true}},
-	}
-	for name, tc := range cases {
-		_, err := c.UploadMedia(ctx, tc.data, tc.opts)
+	for name, data := range map[string][]byte{"empty": nil, "undetectable": []byte("just some text")} {
+		_, err := c.UploadMedia(ctx, data, nil)
 		var apiErr *APIError
 		if err == nil || errors.As(err, &apiErr) {
 			t.Errorf("%s: want an argument error, got %v", name, err)
 		}
 	}
+	// twifork raises TwitterException for this one.
+	if _, err := c.UploadMedia(ctx, []byte("GIF89a..."), &UploadMediaOptions{WaitForCompletion: true}); !errors.Is(err, ErrTwitter) {
+		t.Errorf("gif wait without a category: want ErrTwitter, got %v", err)
+	}
 	if n := fx.count("upload"); n != 0 {
 		t.Fatalf("%d requests sent for invalid arguments", n)
+	}
+
+	// Only guessing the type needs content: with an explicit type an empty
+	// upload is X's to refuse.
+	fx.on("command=INIT", `{"media_id_string":"5"}`)
+	fx.on("command=FINALIZE", `{}`)
+	if id, err := c.UploadMedia(ctx, nil, &UploadMediaOptions{MediaType: "video/mp4"}); err != nil || id != "5" {
+		t.Fatal(id, err)
+	}
+	if q := fx.last("command=INIT").Query; q["total_bytes"] != "0" || fx.count("command=APPEND") != 0 {
+		t.Errorf("INIT query = %v, %d APPEND requests", q, fx.count("command=APPEND"))
+	}
+}
+
+// Every segment is in flight at once, as with twifork's asyncio.gather.
+func TestUploadMediaAppendsInParallel(t *testing.T) {
+	c, fx := newTestClient(t)
+	const segments = 12
+	var arrived sync.WaitGroup
+	arrived.Add(segments)
+	all := make(chan struct{})
+	go func() { arrived.Wait(); close(all) }()
+	fx.onFunc("command=APPEND", func(fakeCall) (int, string) {
+		arrived.Done()
+		select {
+		case <-all:
+			return 204, ``
+		case <-time.After(5 * time.Second):
+			return 500, `segments were not sent in parallel`
+		}
+	})
+	if err := c.mediaUploadAppendAll(context.Background(), v11UploadMedia, "5", make([]byte, segments), 1); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.count("command=APPEND"); n != segments {
+		t.Fatalf("%d APPEND requests, want %d", n, segments)
 	}
 }
 
@@ -252,25 +284,54 @@ func TestUploadMediaFile(t *testing.T) {
 	}
 }
 
+// The expected types are what the Python `filetype` package answers for the
+// same bytes, quirks included.
 func TestMediaUploadSniff(t *testing.T) {
 	ftyp := func(brands string) []byte {
 		return append([]byte{0, 0, 0, byte(8 + len(brands))}, "ftyp"+brands...)
 	}
+	pngChunk := func(kind string, data string) string {
+		return string([]byte{0, 0, 0, byte(len(data))}) + kind + data + "\x00\x00\x00\x00"
+	}
+	png := "\x89PNG\r\n\x1a\n" + pngChunk("IHDR", "0123456789abc")
+	dicom := append(make([]byte, 128), "DICM\x02"...)
 	cases := []struct {
 		name string
 		data []byte
 		want string
 	}{
 		{"png", pngHeader, "image/png"},
+		{"png with image data", []byte(png + pngChunk("IDAT", "xx") + pngChunk("acTL", "")), "image/png"},
+		{"animated png", []byte(png + pngChunk("acTL", "12345678") + pngChunk("IDAT", "xx")), "image/apng"},
 		{"jpeg", []byte("\xff\xd8\xff\xe0"), "image/jpeg"},
 		{"gif", []byte("GIF89a"), "image/gif"},
 		{"webp", []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp"},
+		{"tiff", []byte("II*\x00\x08\x00\x00\x00\x00\x00"), "image/tiff"},
+		{"tiff too short", []byte("II*\x00\x08\x00\x00\x00\x00"), ""},
+		{"canon raw", []byte("MM\x00*\x00\x00\x00\x10CR\x02"), "image/x-canon-cr2"},
+		{"bmp", []byte("BM...."), "image/bmp"},
+		{"heic", ftyp("heic\x00\x00\x00\x00mif1heic"), "image/heic"},
+		{"heic by compatible brand", ftyp("mif1\x00\x00\x00\x00mif1heic"), "image/heic"},
+		{"avif", ftyp("avif\x00\x00\x00\x00avifmif1"), "image/avif"},
+		{"dicom", dicom, "application/dicom"},
+		{"mp3", []byte("ID3\x04"), "audio/mpeg"},
+		{"m4a", ftyp("M4A \x00\x00\x00\x00M4A mp42isom"), "audio/mp4"},
+		{"wav", []byte("RIFF\x00\x00\x00\x00WAVEfmt "), "audio/x-wav"},
 		{"mp4", ftyp("mp42\x00\x00\x00\x00mp42isom"), "video/mp4"},
 		{"mp4 generic brands", ftyp("isom\x00\x00\x02\x00isomiso2avc1"), "video/mp4"},
+		{"mp4 by compatible brand", ftyp("iso5\x00\x00\x00\x00iso6mp41"), "video/mp4"},
+		{"mp4 without a known brand", ftyp("iso5\x00\x00\x00\x00iso6dash"), ""},
+		{"mp4 cut inside the ftyp box", ftyp("mp42\x00\x00\x00\x00mp42isom")[:20], ""},
+		{"m4v", append([]byte{0, 0, 0, 0x1c}, "ftypM4V \x00\x00\x00\x00M4V M4A iso2"...), "video/x-m4v"},
 		{"quicktime", ftyp("qt  \x00\x00\x00\x00qt  "), "video/quicktime"},
-		{"heic is not a video", ftyp("heic\x00\x00\x00\x00mif1heic"), ""},
+		{"3gp", ftyp("3gp4\x00\x00\x00\x003gp4"), ""},
+		{"webm", []byte("\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm"), "video/webm"},
+		{"matroska", []byte("\x1a\x45\xdf\xa3\x9f\x42\x82\x88matroska"), "video/x-matroska"},
+		{"avi", []byte("RIFF\x00\x00\x00\x00AVI LIST"), "video/x-msvideo"},
+		{"mpeg", []byte("\x00\x00\x01\xba"), "video/mpeg"},
 		{"text", []byte("hello"), ""},
 		{"binary", []byte{1, 2, 3, 4}, ""},
+		{"empty", nil, ""},
 	}
 	for _, tc := range cases {
 		if got := mediaUploadSniff(tc.data); got != tc.want {
@@ -304,7 +365,7 @@ func TestCreateMediaMetadata(t *testing.T) {
 	fx.on("media/metadata/create.json", ``)
 	ctx := context.Background()
 
-	if err := c.CreateMediaMetadata(ctx, "12", "a gopher", []string{MediaWarningOther}); err != nil {
+	if err := c.CreateMediaMetadata(ctx, "12", MediaMetadata{AltText: "a gopher", SensitiveWarning: []string{MediaWarningOther}}); err != nil {
 		t.Fatal(err)
 	}
 	call := fx.last("media/metadata/create.json")
@@ -315,7 +376,7 @@ func TestCreateMediaMetadata(t *testing.T) {
 		t.Errorf("%s with content type %q", call.Method, call.Header.Get("Content-Type"))
 	}
 
-	if err := c.CreateMediaMetadata(ctx, "12", "", nil); err != nil {
+	if err := c.CreateMediaMetadata(ctx, "12", MediaMetadata{}); err != nil {
 		t.Fatal(err)
 	}
 	if body := fx.last("media/metadata/create.json").Body; body != `{"media_id":"12"}` {

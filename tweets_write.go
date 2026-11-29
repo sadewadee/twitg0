@@ -44,29 +44,29 @@ type CreateTweetOptions struct {
 	// IsNoteTweet allows more than 280 characters (Premium only).
 	IsNoteTweet bool
 	// RichtextOptions are the rich text tags decorating a note tweet
-	// (Premium only). A non-empty value implies IsNoteTweet.
+	// (Premium only). Any non-nil value - an empty list included - implies
+	// IsNoteTweet.
 	RichtextOptions []map[string]any
 	// EditTweetID is the id of the tweet this one replaces (Premium only).
 	EditTweetID string
 }
 
 // tweetWriteMutation sends a GraphQL mutation whose response carries nothing
-// the caller needs. X answers 200 with an `errors` array and empty data when
-// it refuses one (already liked, already retweeted, ...); that is the only
-// sign of the failure, so it is returned as an error.
+// the caller needs. Any 200 answer is a success, as it is in twifork: X also
+// answers 200 with an `errors` array ("already liked", "already retweeted")
+// when the mutation changed nothing, and that is not reported as an error.
 func (c *Client) tweetWriteMutation(ctx context.Context, endpoint string, variables vars) error {
-	resp, _, err := c.gqlPost(ctx, endpoint, variables, nil, nil)
-	if err != nil {
-		return err
-	}
-	if errs := fatalErrors(resp, ""); errs != nil {
-		return bodyError(errs, ErrTwitter, "")
-	}
-	return nil
+	_, _, err := c.gqlPost(ctx, endpoint, variables, nil, nil)
+	return err
 }
 
 // CreateTweet posts a tweet. It fails with ErrDuplicateTweet when X rejects
 // the text as a duplicate and with ErrCouldNotTweet for any other refusal.
+//
+// The tweet is nil, with a nil error, when X accepted the request but
+// answered with a result that is not a readable tweet (no author or no
+// legacy block). The post went through in that case, so it must not be
+// retried as if it had failed.
 func (c *Client) CreateTweet(ctx context.Context, text string, opts *CreateTweetOptions) (*Tweet, error) {
 	var o CreateTweetOptions
 	if opts != nil {
@@ -103,7 +103,7 @@ func (c *Client) CreateTweet(ctx context.Context, text string, opts *CreateTweet
 		v["broadcast"] = o.ShareWithFollowers
 	}
 	note := o.IsNoteTweet
-	if len(o.RichtextOptions) > 0 {
+	if o.RichtextOptions != nil {
 		note = true
 		v["richtext_options"] = vars{"richtext_tags": o.RichtextOptions}
 	}
@@ -122,19 +122,17 @@ func (c *Client) CreateTweet(ctx context.Context, text string, opts *CreateTweet
 	if errs := fatalErrors(resp, "tweet_results"); errs != nil {
 		return nil, bodyError(errs, ErrCouldNotTweet, "")
 	}
-	t := tweetFromData(c, getMap(resp, "data", root, "tweet_results"))
-	if t == nil {
-		return nil, newErr(ErrCouldNotTweet, "X answered without a tweet")
+	results, ok := getMap(resp, "data", root)["tweet_results"]
+	if !ok {
+		return nil, newErr(ErrCouldNotTweet, "X answered without tweet results")
 	}
-	return t, nil
+	return tweetFromData(c, results), nil
 }
 
 // CreateScheduledTweet schedules a tweet to be posted at the given time and
-// returns the id of the scheduled tweet.
+// returns the id of the scheduled tweet. mediaIDs may be nil, which is sent
+// as null the way twifork sends its None.
 func (c *Client) CreateScheduledTweet(ctx context.Context, at time.Time, text string, mediaIDs []string) (string, error) {
-	if mediaIDs == nil {
-		mediaIDs = []string{}
-	}
 	v := vars{
 		"post_tweet_request": vars{
 			"auto_populate_reply_metadata": false,
@@ -236,12 +234,10 @@ func (c *Client) UnpinTweet(ctx context.Context, tweetID string) error {
 	return c.tweetWritePin(ctx, v11UnpinTweet, tweetID)
 }
 
-// CreatePoll creates a poll card with 2 to 4 choices and returns its card
-// URI, to be passed as CreateTweetOptions.PollURI.
+// CreatePoll creates a poll card and returns its card URI, to be passed as
+// CreateTweetOptions.PollURI. X accepts 2 to 4 choices; the number is not
+// checked here, any other is sent as is and refused by X.
 func (c *Client) CreatePoll(ctx context.Context, choices []string, durationMinutes int) (string, error) {
-	if len(choices) < 2 || len(choices) > 4 {
-		return "", fmt.Errorf("twitg0: a poll takes 2 to 4 choices, got %d", len(choices))
-	}
 	card := vars{
 		"twitter:card":                  "poll" + strconv.Itoa(len(choices)) + "choice_text_only",
 		"twitter:api:api:endpoint":      "1",
@@ -287,6 +283,10 @@ func (c *Client) Vote(ctx context.Context, selectedChoice, cardURI, tweetID, car
 // Vote votes on the poll and returns the updated poll. choice is the label
 // of a choice or its number ("1", "2", ...): X only accepts the number, so
 // a label is translated.
+//
+// The returned poll is built from the vote response alone and, as in
+// twifork, has no Tweet: keep voting through the original poll or
+// Client.Vote.
 func (p *Poll) Vote(ctx context.Context, choice string) (*Poll, error) {
 	if p.client == nil {
 		return nil, errDetached
@@ -300,12 +300,7 @@ func (p *Poll) Vote(ctx context.Context, choice string) (*Poll, error) {
 			break
 		}
 	}
-	updated, err := p.client.Vote(ctx, choice, p.ID, p.Tweet.ID, p.Name)
-	if err != nil {
-		return nil, err
-	}
-	updated.Tweet = p.Tweet
-	return updated, nil
+	return p.client.Vote(ctx, choice, p.ID, p.Tweet.ID, p.Name)
 }
 
 // ScheduledTweet is a tweet waiting to be posted.
@@ -392,15 +387,10 @@ func (t *Tweet) Retweet(ctx context.Context) error {
 	return t.tweetWrite(ctx, (*Client).Retweet, t.ID)
 }
 
-// DeleteRetweet undoes the account's retweet of the tweet. When the tweet is
-// itself a retweet, the id of the tweet it retweets is used: X silently
-// ignores a retweet's own id (see Client.DeleteRetweet).
+// DeleteRetweet undoes the retweet, passing the tweet's own id as twifork
+// does (see Client.DeleteRetweet for which id X honours).
 func (t *Tweet) DeleteRetweet(ctx context.Context) error {
-	id := t.ID
-	if t.RetweetedTweet != nil && t.RetweetedTweet.ID != "" {
-		id = t.RetweetedTweet.ID
-	}
-	return t.tweetWrite(ctx, (*Client).DeleteRetweet, id)
+	return t.tweetWrite(ctx, (*Client).DeleteRetweet, t.ID)
 }
 
 // Pin pins the tweet to the account's profile.

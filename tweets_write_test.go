@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,16 @@ func TestCreateNoteTweet(t *testing.T) {
 	if n := fx.count("/CreateTweet"); n != 0 {
 		t.Errorf("%d requests went to CreateTweet", n)
 	}
+
+	// As with twifork's `is not None`, an empty list of tags still makes a
+	// note tweet; only nil leaves the option out.
+	before := fx.count("/CreateNoteTweet")
+	if _, err = c.CreateTweet(ctx, "long", &CreateTweetOptions{RichtextOptions: []map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustJSON(dig(gqlBody(t, fx, "/CreateNoteTweet"), "variables", "richtext_options")); got != `{"richtext_tags":[]}` || fx.count("/CreateNoteTweet") != before+1 {
+		t.Errorf("empty richtext_options = %s", got)
+	}
 }
 
 func TestCreateTweetErrors(t *testing.T) {
@@ -168,10 +179,22 @@ func TestCreateTweetErrors(t *testing.T) {
 		t.Fatal(tw, err)
 	}
 
-	// X sometimes answers 200 with no tweet and no error.
-	fx.on("/CreateTweet", `{"data":{"create_tweet":{"tweet_results":{}}}}`)
-	if tw, err := c.CreateTweet(ctx, "x", nil); tw != nil || !errors.Is(err, ErrCouldNotTweet) {
-		t.Fatalf("want ErrCouldNotTweet and no tweet, got %v, %v", tw, err)
+	// X sometimes answers 200 with tweet results that hold no readable
+	// tweet. The post went through, so that is no error: twifork returns
+	// None there, and so does this.
+	for _, results := range []string{`{}`, `null`, `{"result":{"__typename":"TweetTombstone"}}`, `{"result":{"rest_id":"100","legacy":{}}}`} {
+		fx.on("/CreateTweet", `{"data":{"create_tweet":{"tweet_results":`+results+`}}}`)
+		if tw, err := c.CreateTweet(ctx, "x", nil); tw != nil || err != nil {
+			t.Fatalf("tweet_results %s: want nil, nil, got %v, %v", results, tw, err)
+		}
+	}
+
+	// No tweet_results at all is where twifork dies on a KeyError.
+	for _, body := range []string{`{"data":{"create_tweet":{}}}`, `{"data":{}}`, `{}`} {
+		fx.on("/CreateTweet", body)
+		if tw, err := c.CreateTweet(ctx, "x", nil); tw != nil || !errors.Is(err, ErrCouldNotTweet) {
+			t.Fatalf("%s: want ErrCouldNotTweet and no tweet, got %v, %v", body, tw, err)
+		}
 	}
 }
 
@@ -197,8 +220,9 @@ func TestCreateScheduledTweet(t *testing.T) {
 	if _, err = c.CreateScheduledTweet(ctx, at, "later", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustJSON(dig(gqlBody(t, fx, "/CreateScheduledTweet"), "variables", "post_tweet_request", "media_ids")); got != `[]` {
-		t.Errorf("media_ids = %s, want []", got)
+	// No media is sent as null, the way twifork sends its None.
+	if got := fx.last("/CreateScheduledTweet").Body; !strings.Contains(got, `"media_ids":null`) {
+		t.Errorf("media_ids must be null: %s", got)
 	}
 
 	fx.on("/CreateScheduledTweet", `{"errors":[{"message":"too soon","code":999}],"data":{}}`)
@@ -293,12 +317,17 @@ func TestTweetMutations(t *testing.T) {
 			t.Errorf("%s: unexpected body %s", tc.name, fx.last(match).Body)
 		}
 
-		// X refuses with a 200: the errors array is the only sign.
+		// A 200 is a success whatever the body says: X also answers 200
+		// with an errors array when the mutation changed nothing ("already
+		// liked"), and twifork hands that response back without raising.
 		fx.on(match, `{"errors":[{"message":"already done","code":139}],"data":{}}`)
-		err := tc.do(ctx, "5")
-		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.Kind != ErrTwitter || apiErr.Code != 139 || apiErr.Message != "already done" {
-			t.Errorf("%s: want ErrTwitter code 139, got %v", tc.name, err)
+		if err := tc.do(ctx, "5"); err != nil {
+			t.Errorf("%s: a 200 with body errors must not fail, got %v", tc.name, err)
+		}
+		// An HTTP error still is one.
+		fx.onStatus(match, 403, `{"errors":[{"message":"nope","code":200}]}`)
+		if err := tc.do(ctx, "5"); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: want ErrForbidden, got %v", tc.name, err)
 		}
 	}
 }
@@ -364,14 +393,19 @@ func TestCreatePoll(t *testing.T) {
 		t.Errorf("card_data types: %s", form.Get("card_data"))
 	}
 
-	before := fx.count("cards/create.json")
+	// The number of choices is X's to judge: any is sent, as twifork does.
 	for _, choices := range [][]string{nil, {"only"}, {"1", "2", "3", "4", "5"}} {
-		if _, err := c.CreatePoll(ctx, choices, 60); err == nil {
-			t.Errorf("%d choices accepted", len(choices))
+		if _, err := c.CreatePoll(ctx, choices, 60); err != nil {
+			t.Errorf("%d choices: %v", len(choices), err)
+		}
+		card, _ := decodeJSON([]byte(formBody(t, fx, "POST "+v11CreateCard).Get("card_data")))
+		if want := "poll" + strconv.Itoa(len(choices)) + "choice_text_only"; getStr(card, "twitter:card") != want || len(getMap(card)) != 3+len(choices) {
+			t.Errorf("%d choices: card_data = %v", len(choices), card)
 		}
 	}
-	if fx.count("cards/create.json") != before {
-		t.Error("request sent for an invalid poll")
+	fx.onStatus("cards/create.json", 400, `{"errors":[{"message":"bad card"}]}`)
+	if _, err = c.CreatePoll(ctx, []string{"only"}, 60); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("want X's refusal, got %v", err)
 	}
 
 	fx.on("cards/create.json", `{}`)
@@ -438,11 +472,15 @@ func TestPollVote(t *testing.T) {
 		form.Get("twitter:string:card_uri") != "card://123" || form.Get("twitter:string:response_card_name") != "poll2choice_text_only" {
 		t.Errorf("form = %s", form.Encode())
 	}
-	// The updated poll stays attached to the tweet, so it can vote again.
-	if updated.Tweet != tweet || updated.SelectedChoice != "1" {
+	// The updated poll is built from the vote response alone, as in
+	// twifork: it has no tweet, so voting again goes through the original.
+	if updated.Tweet != nil || updated.SelectedChoice != "1" {
 		t.Errorf("updated poll: %+v", updated)
 	}
-	if _, err = updated.Vote(ctx, "1"); err != nil {
+	if _, err = updated.Vote(ctx, "1"); err == nil {
+		t.Error("a poll without a tweet voted")
+	}
+	if _, err = poll.Vote(ctx, "1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := formBody(t, fx, "capi/passthrough/1").Get("twitter:string:selected_choice"); got != "1" {
@@ -497,13 +535,13 @@ func TestTweetWriteMethods(t *testing.T) {
 		t.Errorf("Unpin: %v", err)
 	}
 
-	// Undoing a retweet seen on a timeline needs the original's id.
+	// As in twifork, the tweet's own id is sent, even for a retweet.
 	retweet := &Tweet{client: c, ID: "6", RetweetedTweet: &Tweet{ID: "5"}}
 	if err := retweet.DeleteRetweet(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := getStr(gqlBody(t, fx, "/DeleteRetweet"), "variables", "source_tweet_id"); got != "5" {
-		t.Errorf("DeleteRetweet used %q, want the retweeted tweet's id", got)
+	if got := getStr(gqlBody(t, fx, "/DeleteRetweet"), "variables", "source_tweet_id"); got != "6" {
+		t.Errorf("DeleteRetweet used %q, want the tweet's own id", got)
 	}
 
 	// Reply sets ReplyTo without touching the caller's options.
