@@ -32,6 +32,7 @@ type route struct {
 	status int
 	body   string
 	fn     func(Call) (int, string)
+	header http.Header
 }
 
 type Call struct {
@@ -45,11 +46,12 @@ type Call struct {
 // New returns an empty fake x.com.
 func New(t *testing.T) *X { return &X{t: t} }
 
-// NewClient returns a logged-in Client wired to a fresh X.
-func NewClient(t *testing.T) (*twitg0.Client, *X) {
+// NewClient returns a logged-in Client wired to a fresh X; opts come after
+// the transport.
+func NewClient(t *testing.T, opts ...twitg0.Option) (*twitg0.Client, *X) {
 	t.Helper()
 	fx := New(t)
-	c, err := twitg0.New(twitg0.WithHTTPClient(fx))
+	c, err := twitg0.New(append([]twitg0.Option{twitg0.WithHTTPClient(fx)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +61,10 @@ func NewClient(t *testing.T) (*twitg0.Client, *X) {
 
 // NewGuestClient returns a guest Client wired to a fresh X. It is not
 // activated.
-func NewGuestClient(t *testing.T) (*twitg0.Client, *X) {
+func NewGuestClient(t *testing.T, opts ...twitg0.Option) (*twitg0.Client, *X) {
 	t.Helper()
 	fx := New(t)
-	c, err := twitg0.NewGuest(twitg0.WithHTTPClient(fx))
+	c, err := twitg0.NewGuest(append([]twitg0.Option{twitg0.WithHTTPClient(fx)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +87,14 @@ func (f *X) OnStatus(match string, status int, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.routes = append([]route{{match: match, status: status, body: body}}, f.routes...)
+}
+
+// OnResponse answers matching requests with status, body and the extra
+// response headers given, e.g. X's x-rate-limit-reset.
+func (f *X) OnResponse(match string, status int, header http.Header, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routes = append([]route{{match: match, status: status, body: body, header: header}}, f.routes...)
 }
 
 // OnFunc answers matching requests with whatever fn returns.
@@ -175,7 +185,11 @@ func (f *X) Do(req *http.Request) (*http.Response, error) {
 			if r.fn != nil {
 				return respond(r.fn(call))
 			}
-			return respond(r.status, r.body)
+			resp, err := respond(r.status, r.body)
+			for k, v := range r.header {
+				resp.Header[k] = v
+			}
+			return resp, err
 		}
 	}
 	f.t.Errorf("X: unexpected request %s %s", req.Method, u)
