@@ -243,24 +243,6 @@ func (cv *Conversation) Delete(ctx context.Context) error {
 	return cv.client.DeleteDMConversation(ctx, cv.ID)
 }
 
-// dmGQLError reports a GraphQL answer that carries errors and nothing else.
-// The DM mutations answer 200 either way, and there is no response object
-// to hand back for the caller to inspect.
-func dmGQLError(resp any) error {
-	errs := fatalErrors(resp, "")
-	if errs == nil {
-		return nil
-	}
-	if err := errorFromBody(errs); err != nil {
-		return err
-	}
-	code := int(getInt(errs, 0, "code"))
-	if code == 0 {
-		code = int(getInt(errs, 0, "extensions", "code"))
-	}
-	return &APIError{Kind: ErrTwitter, Code: code, Message: getStr(errs, 0, "message")}
-}
-
 // dmNew posts to dm/new2.json; extra carries the addressing fields.
 func (c *Client) dmNew(ctx context.Context, text, mediaID string, extra vars) (any, error) {
 	body := merge(vars{
@@ -366,7 +348,7 @@ func (c *Client) dmReaction(ctx context.Context, endpoint, messageID, conversati
 	if err != nil {
 		return err
 	}
-	return dmGQLError(resp)
+	return fatalBodyError(resp, "", "")
 }
 
 // AddReactionToMessage adds an emoji reaction to a message. conversationID
@@ -388,7 +370,7 @@ func (c *Client) DeleteDM(ctx context.Context, messageID string) error {
 	if err != nil {
 		return err
 	}
-	return dmGQLError(resp)
+	return fatalBodyError(resp, "", "")
 }
 
 // GetDMHistory fetches the messages exchanged with a user, newest first.

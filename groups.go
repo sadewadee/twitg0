@@ -173,7 +173,7 @@ func (c *Client) AddMembersToGroup(ctx context.Context, groupID string, userIDs 
 	if err != nil {
 		return err
 	}
-	return dmGQLError(resp)
+	return fatalBodyError(resp, "", "")
 }
 
 // ChangeGroupName renames a group.

@@ -110,6 +110,37 @@ func errorFromBody(errs []any) error {
 	return nil
 }
 
+// bodyError turns the `errors` array of a response body into an error: a
+// typed one when X sent a code the client knows (duplicate tweet, invalid
+// media), otherwise kind with X's own message - or fallback when X sent
+// none.
+func bodyError(errs []any, kind error, fallback string) error {
+	if err := errorFromBody(errs); err != nil {
+		return err
+	}
+	first := getMap(errs, 0)
+	code := int(getInt(first, "code"))
+	if code == 0 {
+		code = int(getInt(first, "extensions", "code"))
+	}
+	msg := firstNonEmpty(getStr(first, "message"), fallback)
+	if msg == "" && first != nil {
+		msg = mustJSON(first)
+	}
+	return &APIError{Kind: kind, Code: code, Message: msg}
+}
+
+// fatalBodyError is the error for a GraphQL response whose errors left
+// nothing usable behind (see fatalErrors), or nil. X answers 200 with an
+// `errors` array and empty data when it refuses a mutation; that is the
+// only sign of the failure.
+func fatalBodyError(resp any, required, fallback string) error {
+	if errs := fatalErrors(resp, required); len(errs) > 0 {
+		return bodyError(errs, ErrTwitter, fallback)
+	}
+	return nil
+}
+
 func statusKind(status int) error {
 	switch {
 	case status == 400:

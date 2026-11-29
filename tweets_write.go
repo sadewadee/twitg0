@@ -53,22 +53,6 @@ type CreateTweetOptions struct {
 	EditTweetID string
 }
 
-// tweetWriteError turns the fatal errors of a GraphQL mutation into an
-// error: a recognised code first (duplicate tweet, invalid media), else kind
-// with X's own message leading - e.g. "You've hit the daily limit" - instead
-// of the whole GraphQL error object.
-func tweetWriteError(errs []any, kind error) error {
-	if err := errorFromBody(errs); err != nil {
-		return err
-	}
-	first := getMap(errs, 0)
-	code := int(getInt(first, "code"))
-	if code == 0 {
-		code = int(getInt(first, "extensions", "code"))
-	}
-	return &APIError{Kind: kind, Code: code, Message: firstNonEmpty(getStr(first, "message"), mustJSON(first))}
-}
-
 // tweetWriteMutation sends a GraphQL mutation whose response carries nothing
 // the caller needs. X answers 200 with an `errors` array and empty data when
 // it refuses one (already liked, already retweeted, ...); that is the only
@@ -79,7 +63,7 @@ func (c *Client) tweetWriteMutation(ctx context.Context, endpoint string, variab
 		return err
 	}
 	if errs := fatalErrors(resp, ""); errs != nil {
-		return tweetWriteError(errs, ErrTwitter)
+		return bodyError(errs, ErrTwitter, "")
 	}
 	return nil
 }
@@ -139,7 +123,7 @@ func (c *Client) CreateTweet(ctx context.Context, text string, opts *CreateTweet
 		return nil, err
 	}
 	if errs := fatalErrors(resp, "tweet_results"); errs != nil {
-		return nil, tweetWriteError(errs, ErrCouldNotTweet)
+		return nil, bodyError(errs, ErrCouldNotTweet, "")
 	}
 	t := tweetFromData(c, getMap(resp, "data", root, "tweet_results"))
 	if t == nil {
@@ -168,7 +152,7 @@ func (c *Client) CreateScheduledTweet(ctx context.Context, at time.Time, text st
 		return "", err
 	}
 	if errs := fatalErrors(resp, "tweet"); errs != nil {
-		return "", tweetWriteError(errs, ErrCouldNotTweet)
+		return "", bodyError(errs, ErrCouldNotTweet, "")
 	}
 	id := getStr(resp, "data", "tweet", "rest_id")
 	if id == "" {

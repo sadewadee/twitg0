@@ -228,7 +228,7 @@ func (c *Client) GetLists(ctx context.Context, count int, cursor string) (*Resul
 	// X can answer with a viewer shell and an error instead of the timeline
 	// (seen: code 214, a strato DecodeException). `data` is not empty there,
 	// so without this the failure reads as "you own no lists".
-	if err := blcFatalError(resp, "entries", "failed to retrieve the lists"); err != nil {
+	if err := fatalBodyError(resp, "entries", "failed to retrieve the lists"); err != nil {
 		return nil, err
 	}
 	entries := findFirstSlice(resp, "entries")

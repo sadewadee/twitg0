@@ -116,7 +116,7 @@ func (c *Client) GetBookmarkFolders(ctx context.Context, cursor string) (*Result
 	if err != nil {
 		return nil, err
 	}
-	if err := blcFatalError(resp, "bookmark_collections_slice", "failed to retrieve the bookmark folders"); err != nil {
+	if err := fatalBodyError(resp, "bookmark_collections_slice", "failed to retrieve the bookmark folders"); err != nil {
 		return nil, err
 	}
 	slice := findFirstMap(resp, "bookmark_collections_slice")
@@ -167,34 +167,11 @@ func (c *Client) bookmarkFolderMutation(ctx context.Context, endpoint string, v 
 
 // --- helpers shared by the bookmarks / lists / communities family ("blc") ---
 
-// blcBodyError turns the `errors` array of a GraphQL body into an error: a
-// typed one when X sent a code the client knows, ErrTwitter with X's own
-// message (or fallback) otherwise.
-func blcBodyError(errs []any, fallback string) error {
-	if err := errorFromBody(errs); err != nil {
-		return err
-	}
-	code := int(getInt(errs, 0, "code"))
-	if code == 0 {
-		code = int(getInt(errs, 0, "extensions", "code"))
-	}
-	return &APIError{Kind: ErrTwitter, Code: code, Message: firstNonEmpty(getStr(errs, 0, "message"), fallback)}
-}
-
-// blcFatalError is the error for a response whose GraphQL errors left
-// nothing usable behind (see fatalErrors), or nil.
-func blcFatalError(resp any, required, fallback string) error {
-	if errs := fatalErrors(resp, required); len(errs) > 0 {
-		return blcBodyError(errs, fallback)
-	}
-	return nil
-}
-
 // blcMissing is the error for a response without the object that was asked
 // for: X's explanation when it sent one, kind with msg otherwise.
 func blcMissing(resp any, kind error, msg string) error {
 	if errs := getSlice(resp, "errors"); len(errs) > 0 {
-		return blcBodyError(errs, msg)
+		return bodyError(errs, ErrTwitter, msg)
 	}
 	return newErr(kind, "%s", msg)
 }
@@ -217,5 +194,5 @@ func (c *Client) blcMutate(ctx context.Context, endpoint string, v, feats vars, 
 			return nil
 		}
 	}
-	return blcBodyError(errs, fallback)
+	return bodyError(errs, ErrTwitter, fallback)
 }
