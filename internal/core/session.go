@@ -520,6 +520,9 @@ func (s *Session) request(ctx context.Context, method, rawURL string, o *Call) (
 			Message:    Truncate(string(resp.Body), 2000),
 			Header:     resp.Header,
 		}
+		if kind, ok := CodeKind(apiErr.Code, apiErr.Kind); ok {
+			apiErr.Kind = kind
+		}
 		if resp.StatusCode == 429 && !s.guest && !o.noUserState && s.userState(ctx) == "suspended" {
 			apiErr.Kind = ErrAccountSuspended
 		}

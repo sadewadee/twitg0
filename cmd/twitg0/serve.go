@@ -160,6 +160,9 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, twitg0.ErrUserNotFound), errors.Is(err, twitg0.ErrUserUnavailable),
 		errors.Is(err, twitg0.ErrTweetUnavailable), errors.Is(err, twitg0.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error(), 0)
+	case errors.Is(err, twitg0.ErrAutomated):
+		writeError(w, http.StatusTooManyRequests, "action_blocked",
+			"X judged the server's activity automated; slow down: "+err.Error(), 0)
 	case errors.Is(err, twitg0.ErrTooManyRequests):
 		retry := 0
 		if errors.As(err, &apiErr) {
@@ -175,6 +178,9 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 		errors.Is(err, twitg0.ErrAccountLocked), errors.Is(err, twitg0.ErrAccountSuspended):
 		writeError(w, http.StatusServiceUnavailable, "session_unusable",
 			"X rejected the server's session: "+err.Error(), 0)
+	case errors.Is(err, twitg0.ErrProtected), errors.Is(err, twitg0.ErrCannotDM),
+		errors.Is(err, twitg0.ErrReplyRestricted), errors.Is(err, twitg0.ErrAlreadyDone):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error(), 0)
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, http.StatusGatewayTimeout, "timeout", "X did not answer in time", 0)
 	default:

@@ -46,7 +46,7 @@ One package per area, layered so nothing imports upward:
 
 **Pagination**: list calls return `*twitg0.Result[T]` built with `core.NewResult(items, count, next, prev, fetch)`. Surplus items beyond `count` are buffered and served before the next fetch, so callers use `Next`/`All`, never the cursor directly. End of data is an empty page, not an empty cursor.
 
-**Errors**: `*APIError` with a `Kind` sentinel (`ErrUnauthorized`, `ErrTooManyRequests`, `ErrNotFound`, `ErrForbidden`, …) so callers use `errors.Is`; body errors are mapped by `core.ErrorFromBody` / `core.FatalBodyError`, status codes by `core.StatusKind`.
+**Errors**: `*APIError` with a `Kind` sentinel (`ErrUnauthorized`, `ErrTooManyRequests`, `ErrNotFound`, `ErrForbidden`, …) so callers use `errors.Is`; body errors are mapped by `core.ErrorFromBody` / `core.FatalBodyError`, status codes by `core.StatusKind`. X error codes map to specific sentinels in `errorCodeKinds` (`ErrAutomated` 226, `ErrActionLimit`, `ErrAlreadyDone`, `ErrProtected`, …), each wrapping a broad kind; for an HTTP error `core.CodeKind` only narrows the status's kind, never replaces it. `IsThrottled` / `IsSessionProblem` classify errors for callers.
 
 ## Testing conventions
 

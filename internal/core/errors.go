@@ -13,10 +13,13 @@ import (
 // Sentinel errors. Every error the client returns for an X-side failure
 // matches one of these with errors.Is; *APIError carries the details.
 //
-// X error codes seen in practice: 32 bad/expired credentials, 34 endpoint
-// gone, 37 not authorised (not a suspension unless the message says so),
-// 63/64 suspended, 88 rate limited, 144 no such tweet, 179 protected,
-// 187 duplicate tweet, 226 looks automated, 326 locked, 349 can't DM.
+// The specific errors below are picked from X's error code; each wraps the
+// broad kind the HTTP status gives, so errors.Is(err, ErrForbidden) still
+// holds for an ErrAutomated. Codes: 32/89/215/353 credentials, 88 rate
+// limit, 130/131 over capacity, 139/327 already done, 144/385 no such
+// tweet, 150/349 cannot DM, 161/185/344 daily limits, 179 protected,
+// 186 too long, 187 duplicate, 226 looks automated, 326 locked, 433 reply
+// restricted.
 //
 // A 404 that comes and goes for the same call is almost always a stale
 // x-client-transaction-id key; call Client.RefreshTransaction.
@@ -37,6 +40,28 @@ var (
 	ErrUserUnavailable  = errors.New("user unavailable")
 	ErrAccountSuspended = errors.New("account suspended")
 	ErrLoginRetired     = errors.New("password login is retired by X; use cookies")
+
+	// ErrAutomated: X judged the action automated (code 226) and refused
+	// it. Slow down; repeating it at once makes things worse.
+	ErrAutomated = fmt.Errorf("action looks automated: %w", ErrForbidden)
+	// ErrActionLimit: a daily cap on tweets or follows was reached (codes
+	// 161, 185, 344). It is a rate limit that does not reset within the
+	// hour.
+	ErrActionLimit = fmt.Errorf("daily action limit reached: %w", ErrTooManyRequests)
+	// ErrAlreadyDone: the action was already in effect - the tweet was
+	// already liked or retweeted (codes 139, 327).
+	ErrAlreadyDone = fmt.Errorf("already done: %w", ErrForbidden)
+	// ErrProtected: the account is protected and does not share its tweets
+	// with this one (code 179).
+	ErrProtected = fmt.Errorf("protected account: %w", ErrForbidden)
+	// ErrCannotDM: the recipient does not accept messages from this account
+	// (codes 150, 349).
+	ErrCannotDM = fmt.Errorf("cannot send direct messages to this user: %w", ErrForbidden)
+	// ErrReplyRestricted: the conversation's reply settings exclude this
+	// account (code 433).
+	ErrReplyRestricted = fmt.Errorf("replies to this conversation are restricted: %w", ErrForbidden)
+	// ErrTweetTooLong: the text is over the account's limit (code 186).
+	ErrTweetTooLong = fmt.Errorf("tweet too long: %w", ErrCouldNotTweet)
 	// ErrDetached: a method was called on an object that was not built by
 	// a call, so it has no client to make requests with.
 	ErrDetached = errors.New("twitg0: this object is not attached to a client")
@@ -92,8 +117,42 @@ func NewErr(kind error, format string, args ...any) *APIError {
 }
 
 var errorCodeKinds = map[int]error{
+	32:  ErrUnauthorized,
+	88:  ErrTooManyRequests,
+	89:  ErrUnauthorized,
+	130: ErrServer,
+	131: ErrServer,
+	139: ErrAlreadyDone,
+	144: ErrTweetUnavailable,
+	150: ErrCannotDM,
+	161: ErrActionLimit,
+	179: ErrProtected,
+	185: ErrActionLimit,
+	186: ErrTweetTooLong,
 	187: ErrDuplicateTweet,
+	215: ErrUnauthorized,
+	226: ErrAutomated,
 	324: ErrInvalidMedia,
+	327: ErrAlreadyDone,
+	344: ErrActionLimit,
+	349: ErrCannotDM,
+	353: ErrUnauthorized,
+	385: ErrTweetUnavailable,
+	433: ErrReplyRestricted,
+}
+
+// CodeKind is the error X's code names, narrowed to kinds that agree with
+// the HTTP status's kind (statusKind nil for a 200): a code never turns a
+// 404 into something errors.Is(err, ErrNotFound) no longer matches.
+func CodeKind(code int, statusKind error) (error, bool) {
+	kind, ok := errorCodeKinds[code]
+	if !ok {
+		return nil, false
+	}
+	if statusKind != nil && !errors.Is(kind, statusKind) {
+		return nil, false
+	}
+	return kind, true
 }
 
 // ErrorFromBody maps the `errors` array of a response to a typed error, or
@@ -173,4 +232,24 @@ func MissingError(resp any, kind error, msg string) error {
 		return BodyError(errs, ErrTwitter, msg)
 	}
 	return NewErr(kind, "%s", msg)
+}
+
+// IsThrottled reports whether X asked the account to slow down: a rate
+// limit, a daily action cap or an action judged automated. Pause the
+// account rather than repeating the call.
+func IsThrottled(err error) bool {
+	return errors.Is(err, ErrTooManyRequests) || errors.Is(err, ErrAutomated)
+}
+
+// IsSessionProblem reports whether the session itself is no longer usable:
+// cookies expired or rejected, or the account locked or suspended. Calls
+// will keep failing until the account is fixed in a browser and the
+// cookies exported again.
+func IsSessionProblem(err error) bool {
+	for _, kind := range []error{ErrUnauthorized, ErrInvalidSession, ErrAccountLocked, ErrAccountSuspended} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
 }

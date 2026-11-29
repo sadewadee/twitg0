@@ -48,6 +48,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -80,6 +82,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -116,6 +120,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -156,7 +162,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/LoginRequired"
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "502":
@@ -188,7 +194,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/LoginRequired"
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "502":
@@ -381,7 +387,7 @@ components:
           properties:
             code:
               type: string
-              enum: [bad_request, unauthorized, login_required, not_found, rate_limited, upstream_error, session_unusable, timeout]
+              enum: [bad_request, unauthorized, login_required, forbidden, not_found, rate_limited, action_blocked, upstream_error, session_unusable, timeout]
             message:
               type: string
             retry_after:
@@ -400,8 +406,10 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-    LoginRequired:
-      description: The call needs a logged-in session and the server runs as a guest.
+    Forbidden:
+      description: |
+        `login_required`: the call needs a logged-in session and the server runs as a guest.
+        `forbidden`: X refused the account access, e.g. a protected account.
       content:
         application/json:
           schema:
@@ -413,7 +421,9 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     RateLimited:
-      description: X rate-limited the server's session.
+      description: |
+        `rate_limited`: X rate-limited the server's session (`Retry-After` when known), or a daily cap was reached.
+        `action_blocked`: X judged the activity automated; slow down before trying again.
       headers:
         Retry-After:
           description: Seconds until the window resets, when X said.
