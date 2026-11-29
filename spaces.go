@@ -291,6 +291,11 @@ type SpaceChat struct {
 	Raw map[string]any `json:"-"`
 
 	proxsee *ProxseeAPI
+
+	// The live WebSocket, once Listen, Send or Connect opened it; see
+	// spaces_chat_ws.go.
+	wsMu sync.Mutex
+	ws   *chatLive
 }
 
 // History reads a page of chat messages; limit <= 0 asks for 1000. The
@@ -402,20 +407,24 @@ func (c *Client) Spaces() *Spaces {
 	return c.spaces
 }
 
-// setHostSession records the host's chatman session of a broadcast.
-func (s *Spaces) setHostSession(broadcastID, sessionUUID string) {
+// SetHostSession records the chatman session of the host of a Space. The
+// voice package does it when it opens the host's session; RemoveAdmin falls
+// back to it when no host session is given.
+func (s *Spaces) SetHostSession(spaceID, sessionUUID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.hostSessions == nil {
 		s.hostSessions = map[string]string{}
 	}
-	s.hostSessions[broadcastID] = sessionUUID
+	s.hostSessions[spacesExtractID(spaceID)] = sessionUUID
 }
 
-func (s *Spaces) hostSession(broadcastID string) string {
+// HostSession returns the chatman session of the host of a Space as
+// recorded by SetHostSession, "" when unknown.
+func (s *Spaces) HostSession(spaceID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hostSessions[broadcastID]
+	return s.hostSessions[spacesExtractID(spaceID)]
 }
 
 // spacesExtractID accepts a bare Space id or an x.com/i/spaces/<id> URL.
@@ -623,11 +632,9 @@ type CreateSpaceOptions struct {
 // CreateSpace creates a Space.
 //
 // With opts.ScheduledStart set the Space is scheduled and complete after
-// this call. Without it the broadcast is created but not live yet: going
-// live takes a Janus room with a registered publisher, which is the WebRTC
-// part this package does not implement. Open that room with the returned
-// credentials and your own WebRTC stack, then call PublishSpace; or drop
-// the broadcast with EndSpace.
+// this call. Without it the broadcast is created but not live yet: use
+// CreateLiveSpace, or GoLive on the result, to open its Janus room and
+// publish it; or drop the broadcast with EndSpace.
 func (s *Spaces) CreateSpace(ctx context.Context, title string, controls SpaceConversationControls, opts *CreateSpaceOptions) (*CreatedSpace, error) {
 	if opts == nil {
 		opts = &CreateSpaceOptions{}
@@ -1115,7 +1122,7 @@ func (s *Spaces) AddAdmin(ctx context.Context, spaceID, userID string) error {
 // value opened the host's voice session.
 func (s *Spaces) RemoveAdmin(ctx context.Context, spaceID, userID, hostSessionUUID string) error {
 	return s.moderate(ctx, spaceID, func(id string) (map[string]any, error) {
-		return s.Chatman.RemoveAdmin(ctx, id, firstNonEmpty(hostSessionUUID, s.hostSession(id)), userID)
+		return s.Chatman.RemoveAdmin(ctx, id, firstNonEmpty(hostSessionUUID, s.HostSession(id)), userID)
 	})
 }
 

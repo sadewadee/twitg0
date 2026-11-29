@@ -859,7 +859,7 @@ func TestRemoveAdminHostSession(t *testing.T) {
 	c, fx := spacesFake(t)
 	ctx := context.Background()
 	s := c.Spaces()
-	s.setHostSession(spacesTestID, "HOSTSESS")
+	s.SetHostSession(spacesTestID, "HOSTSESS")
 	if err := s.RemoveAdmin(ctx, spacesTestID, "7", ""); err != nil {
 		t.Fatal(err)
 	}

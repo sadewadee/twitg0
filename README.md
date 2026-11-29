@@ -142,7 +142,8 @@ Without a solver the request fails with `ErrAccountLocked` and the decision is y
 | Lists, bookmarks, communities | create / edit / delete, members, timelines, folders |
 | Trends, geo, notifications | `GetTrends`, `GetPlaceTrends`, `SearchGeo`, `GetNotifications` |
 | Streaming | `GetStreamingSession` — live tweet engagement and DM events |
-| Spaces | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
+| Spaces | lookup, search, HLS stream URL, create / schedule / go live / end, moderation, chat history and live chat (`SpaceChat.Listen` / `Send`), speaking and listening over WebRTC (`voice` package) |
+| Account | cookie login, `Login` (retired by X, fails as in twifork), captcha unlock with Capsolver |
 
 ## Staying in step with twifork
 
