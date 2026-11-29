@@ -87,6 +87,8 @@ for tweet, err := range page.All(ctx) {
 }
 ```
 
+A `count` of 0 asks for the page size twifork uses for that call (20 for search and most lists, 40 for a user's tweets and notifications, and so on).
+
 Do not feed `NextCursor` back into the call yourself. X treats `count` as a hint and often sends more than asked for; the surplus is buffered in the `Result` (see `Buffered`) and `NextCursor` already points past it. Stop on an empty page, not on an empty cursor — X hands out cursors for empty pages too.
 
 ## Next

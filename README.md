@@ -157,7 +157,7 @@ Stop on an empty page, not on an empty cursor.
 | `ErrForbidden` with a Cloudflare HTML body | X rejected the TLS fingerprint — see below |
 | `ErrAutomated` | X judged the action automated (code 226) — slow down |
 | `ErrActionLimit` | a daily cap on tweets or follows (also matches `ErrTooManyRequests`) |
-| `ErrAlreadyDone` | already liked / retweeted |
+| `ErrAlreadyDone` | already liked / retweeted, when X says so with an error status; a 200 answer is a success, as in twifork |
 | `ErrProtected`, `ErrCannotDM`, `ErrReplyRestricted` | X refused this account access |
 | `ErrDuplicateTweet`, `ErrTweetTooLong` | the tweet was refused (also match `ErrCouldNotTweet`) |
 
