@@ -2,5 +2,5 @@
 // mute, followers and following, and the logged-in profile.
 //
 //	u, err := users.GetByScreenName(ctx, client, "golang")
-//	err = u.Follow(ctx)
+//	_, err = u.Follow(ctx)
 package users

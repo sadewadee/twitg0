@@ -199,7 +199,7 @@ The root package holds the `Client` (cookies, guest mode, proxy, transport), the
 tw, err := tweets.GetByID(ctx, client, "20", "")
 err = tweets.Favorite(ctx, client, tw.ID)
 u, err := users.GetByScreenName(ctx, client, "golang")
-err = u.Follow(ctx) // objects keep the client they were fetched with
+_, err = u.Follow(ctx) // objects keep the client they were fetched with
 ```
 
 | Package | Calls |
