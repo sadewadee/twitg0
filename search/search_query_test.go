@@ -37,9 +37,12 @@ func TestBuildQuery(t *testing.T) {
 			` since:2024-01-01 until:2024-02-01 :) :( ?`},
 		{"single values", "", Options{OrKeywords: []string{"cat"}, Negative: true}, " cat :("},
 	} {
-		if got := BuildQuery(tc.text, tc.opts); got != tc.want {
+		if got := BuildQuery(tc.text, &tc.opts); got != tc.want {
 			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
 		}
+	}
+	if got := BuildQuery("golang", nil); got != "golang" {
+		t.Errorf("nil options: got %q", got)
 	}
 }
 
@@ -54,6 +57,15 @@ func TestSearchTweetsByDate(t *testing.T) {
 	if v["rawQuery"] != "python since:2024-01-01 until:2024-02-01" || v["product"] != "Top" || v["count"] != float64(10) || v["cursor"] != "CUR" {
 		t.Errorf("variables = %v", v)
 	}
+
+	// twifork's defaults: the Latest tab, 20 tweets, no cursor.
+	if _, err = TweetsByDate(context.Background(), c, "python", "2024-01-01", "2024-02-01", "", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	v = fakex.TweetReadVars(t, fx.Last("SearchTimeline"))
+	if _, hasCursor := v["cursor"]; v["product"] != "Latest" || v["count"] != float64(20) || hasCursor {
+		t.Errorf("default variables = %v", v)
+	}
 }
 
 func TestGetUserMentions(t *testing.T) {
@@ -63,12 +75,12 @@ func TestGetUserMentions(t *testing.T) {
 		fakex.TweetReadEntryJSON("tweet-1", fakex.TweetReadItemContentJSON("1", "A", "Tweet"))+`,`+
 		fakex.TweetReadCursorJSON("cursor-bottom-1", "BOTTOM")+`]}]}}}}}`)
 	for _, name := range []string{"gopher", "@gopher", "@@gopher"} {
-		page, err := GetUserMentions(ctx, c, name, 20, "")
+		page, err := GetUserMentions(ctx, c, name, 0, "")
 		if err != nil || tweetReadIDs(page.Items) != "1" || page.NextCursor != "BOTTOM" {
 			t.Fatalf("%s: %v, %v", name, page, err)
 		}
 		v := fakex.TweetReadVars(t, fx.Last("SearchTimeline"))
-		if v["rawQuery"] != "@gopher" || v["product"] != "Latest" {
+		if v["rawQuery"] != "@gopher" || v["product"] != "Latest" || v["count"] != float64(20) {
 			t.Errorf("%s: variables = %v", name, v)
 		}
 	}

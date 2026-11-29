@@ -84,7 +84,8 @@ func timelineSameAuthor(t *tweets.Tweet, tweetsList []*tweets.Tweet) bool {
 }
 
 // GetUserTweets reads one tab of a user's profile. Pass "" as cursor for the
-// first page and use Result.Next / Result.Previous for the others.
+// first page and use Result.Next / Result.Previous for the others; a count
+// of 0 asks for 40. tweetType is matched case-insensitively.
 //
 // Tweets that arrive in a conversation module carry the rest of the module
 // in Replies (and in Thread when the user wrote all of it) and the module's
@@ -100,6 +101,9 @@ func GetUserTweets(ctx context.Context, c *twitg0.Client, userID string, tweetTy
 	endpoint, ok := timelineUserTweetsEndpoints[tweetType]
 	if !ok {
 		return nil, fmt.Errorf("twitg0: invalid tweet type %q; expected one of Tweets, Replies, Media, Likes", tweetType)
+	}
+	if count <= 0 {
+		count = 40
 	}
 	v := core.Vars{
 		"userId":                                 userID,
@@ -249,8 +253,16 @@ func GetUserTweets(ctx context.Context, c *twitg0.Client, userID string, tweetTy
 	}), nil
 }
 
-// GetUserHighlights reads the Highlights tab of a user's profile.
+// GetUserHighlights reads the Highlights tab of a user's profile; a count of
+// 0 asks for 20.
+//
+// Every tweet entry of the page yields an item, in X's order: the item of an
+// entry X sent without a readable tweet (a tombstone, a withheld tweet) is
+// nil, so check before use.
 func GetUserHighlights(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	if count <= 0 {
+		count = 20
+	}
 	v := core.Vars{
 		"userId":                 userID,
 		"count":                  count,
@@ -268,27 +280,32 @@ func GetUserHighlights(ctx context.Context, c *twitg0.Client, userID string, cou
 	if instruction == nil {
 		return core.EmptyResult[*tweets.Tweet](), nil
 	}
-	entries := jsonx.Slice(instruction, "entries")
+	var next, prev string
 	var tweetsList []*tweets.Tweet
-	for _, entry := range entries {
-		if strings.HasPrefix(jsonx.Str(entry, "entryId"), "tweet") {
-			if t := tweets.FromData(c, entry); t != nil {
-				tweetsList = append(tweetsList, t)
-			}
+	for _, entry := range jsonx.Slice(instruction, "entries") {
+		switch id := jsonx.Str(entry, "entryId"); {
+		case strings.HasPrefix(id, "tweet"):
+			tweetsList = append(tweetsList, tweets.FromData(c, entry))
+		case strings.HasPrefix(id, "cursor-top"):
+			prev = jsonx.Str(entry, "content", "value")
+		case strings.HasPrefix(id, "cursor-bottom"):
+			next = jsonx.Str(entry, "content", "value")
 		}
 	}
-	// X treats count as a hint on this endpoint too; newResult trims and
+	// X treats count as a hint on this endpoint too; NewResult trims and
 	// hands the surplus back through Next.
-	return core.NewResult(tweetsList, count, timelineCursor(entries, "bottom"), timelineCursor(entries, "top"),
-		func(ctx context.Context, cur string) (*twitg0.Result[*tweets.Tweet], error) {
-			return GetUserHighlights(ctx, c, userID, count, cur)
-		}), nil
+	return core.NewResult(tweetsList, count, next, prev, func(ctx context.Context, cur string) (*twitg0.Result[*tweets.Tweet], error) {
+		return GetUserHighlights(ctx, c, userID, count, cur)
+	}), nil
 }
 
 // homeTimeline reads one of the two home tabs. With expandModules the tweets
 // inside conversation modules are returned as well, each tagged with the
 // module's ConversationIDs; without it only stand-alone tweet entries are.
-func homeTimeline(ctx context.Context, c *twitg0.Client, endpoint string, expandModules bool, count int, seenTweetIDs []string, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+func homeTimeline(ctx context.Context, c *twitg0.Client, endpoint string, expandModules bool, seenTweetIDs []string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	if count <= 0 {
+		count = 20
+	}
 	if seenTweetIDs == nil {
 		seenTweetIDs = []string{} // X wants a list, not null
 	}
@@ -334,19 +351,19 @@ func homeTimeline(ctx context.Context, c *twitg0.Client, endpoint string, expand
 	// X ignores count on the home timeline - it keeps returning ~28 whatever
 	// was asked for - so newResult trims and buffers the surplus.
 	return core.NewResult(tweetsList, count, jsonx.LastCursor(items), "", func(ctx context.Context, cur string) (*twitg0.Result[*tweets.Tweet], error) {
-		return homeTimeline(ctx, c, endpoint, expandModules, count, seenTweetIDs, cur)
+		return homeTimeline(ctx, c, endpoint, expandModules, seenTweetIDs, count, cur)
 	}), nil
 }
 
 // GetHome reads Home -> For You. seenTweetIDs may be nil; it tells X
-// which tweets the reader has already been shown.
-func GetHome(ctx context.Context, c *twitg0.Client, count int, seenTweetIDs []string, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	return homeTimeline(ctx, c, api.GQLHomeTimeline, false, count, seenTweetIDs, cursor)
+// which tweets the reader has already been shown. A count of 0 asks for 20.
+func GetHome(ctx context.Context, c *twitg0.Client, seenTweetIDs []string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	return homeTimeline(ctx, c, api.GQLHomeTimeline, false, seenTweetIDs, count, cursor)
 }
 
-// GetLatest reads Home -> Following. seenTweetIDs may be nil. Tweets
-// that arrive inside a conversation module are returned individually, with
-// ConversationIDs set.
-func GetLatest(ctx context.Context, c *twitg0.Client, count int, seenTweetIDs []string, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	return homeTimeline(ctx, c, api.GQLHomeLatestTimeline, true, count, seenTweetIDs, cursor)
+// GetLatest reads Home -> Following. seenTweetIDs may be nil; a count of 0
+// asks for 20. Tweets that arrive inside a conversation module are returned
+// individually, with ConversationIDs set.
+func GetLatest(ctx context.Context, c *twitg0.Client, seenTweetIDs []string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	return homeTimeline(ctx, c, api.GQLHomeLatestTimeline, true, seenTweetIDs, count, cursor)
 }
