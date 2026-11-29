@@ -64,6 +64,10 @@ Response builders used by several packages' tests (`fakex.UserJSON`, `fakex.Twee
 
 Live tests are opt-in: `live_test.go` (guest) on `TWITG0_LIVE=1`, `live_account_test.go` (logged in, read-only: never posts, likes or follows) on `TWITG0_COOKIES=<cookie export>`, with pauses between calls. Some endpoints are blocked by Cloudflare from certain networks (e.g. `UserByRestId` → `ErrForbidden`); live tests log rather than fail on that.
 
+## Docs
+
+User guides live in `docs/` (getting started, sessions and accounts, best practices, errors, REST API, CLI, transport) and are linked from the README. Keep them in step with the code: a new sentinel error goes in `docs/errors.md`, a new flag in `docs/cli.md`, a new route in `docs/rest-api.md` and `cmd/twitg0/openapi.yaml`.
+
 ## Gitignored
 
 `cookies.json`, `.env` — real credentials live there; never commit them.

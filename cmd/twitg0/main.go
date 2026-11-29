@@ -45,7 +45,7 @@ Usage:
   twitg0 [flags] timeline [-n N] <screen_name>
                                            a user's latest tweets
   twitg0 [flags] search [-n N] [-top] [-users] <query>
-                                           search tweets or users (needs --cookies)
+                                           search tweets or users (needs a logged-in session)
   twitg0 [flags] check                     test which transport x.com lets through
   twitg0 [flags] serve [-addr A] [-token T]
                                            REST API with OpenAPI docs at /docs
@@ -350,7 +350,7 @@ func cmdTimeline(ctx context.Context, c *twitg0.Client, a subArgs, out io.Writer
 func cmdSearch(ctx context.Context, c *twitg0.Client, a subArgs, out io.Writer, g globals) error {
 	n, top, people := a.n, a.top, a.people
 	if c.IsGuest() {
-		return errors.New("search needs a logged-in session: pass --cookies cookies.json")
+		return errors.New("search needs a logged-in session: pass --account, --session or --cookies")
 	}
 	query := strings.Join(a.args, " ")
 	if people {
