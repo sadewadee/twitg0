@@ -13,7 +13,8 @@ go build ./...
 go vet ./...
 go test ./...                              # all packages, offline
 go test -run TestBookmark ./bookmarks      # single test in one package
-TWITG0_LIVE=1 go test -run TestLive -v .   # live tests against x.com (skipped otherwise)
+TWITG0_LIVE=1 go test -run TestLiveGuest -v .                     # guest live tests against x.com
+TWITG0_COOKIES=cookies.json go test -run TestLiveAccount -v .     # read-only live tests with a logged-in account
 go run ./cmd/twitg0 check                  # compare default vs Chrome-TLS transport on this network
 ```
 
@@ -60,7 +61,7 @@ call := fx.Last("/CreateBookmark")        // inspect Method/URL/Header/Body/Quer
 
 Response builders used by several packages' tests (`fakex.UserJSON`, `fakex.TweetReadResultJSON`, `fakex.BlcTimeline`, …) live in `internal/fakex/fixtures.go`. Root tests are the external package `twitg0_test`, since `fakex` imports the root.
 
-Live tests (`live_test.go`) are gated on `TWITG0_LIVE=1`. Some endpoints are blocked by Cloudflare from certain networks (e.g. `UserByRestId` → `ErrForbidden`); live tests log rather than fail on that.
+Live tests are opt-in: `live_test.go` (guest) on `TWITG0_LIVE=1`, `live_account_test.go` (logged in, read-only: never posts, likes or follows) on `TWITG0_COOKIES=<cookie export>`, with pauses between calls. Some endpoints are blocked by Cloudflare from certain networks (e.g. `UserByRestId` → `ErrForbidden`); live tests log rather than fail on that.
 
 ## Gitignored
 
