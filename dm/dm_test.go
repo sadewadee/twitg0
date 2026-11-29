@@ -331,3 +331,10 @@ func TestConversationMethods(t *testing.T) {
 		t.Errorf("delete call = %+v", call)
 	}
 }
+
+func TestMessageTextIsUnescaped(t *testing.T) {
+	m := newMessage(nil, map[string]any{"id": "1", "text": "a &amp; b &lt;3", "reply_data": map[string]any{"text": "x &gt; y"}}, "7", "42")
+	if m.Text != "a & b <3" || m.RepliedToText() != "x > y" {
+		t.Fatalf("%q / %q", m.Text, m.RepliedToText())
+	}
+}

@@ -1,6 +1,7 @@
 package tweets
 
 import (
+	"html"
 	"regexp"
 	"strconv"
 	"time"
@@ -106,8 +107,10 @@ func Parse(c *twitg0.Client, data map[string]any, user *users.User) *Tweet {
 		client: c, Raw: data, User: user,
 		ID:        jsonx.Str(data, "rest_id"),
 		CreatedAt: jsonx.Str(legacy, "created_at"),
-		Text:      jsonx.Str(legacy, "full_text"),
-		Lang:      jsonx.Str(legacy, "lang"),
+		// X escapes &, < and > in tweet text as HTML entities; the text
+		// is unescaped once here, Raw keeps what X sent.
+		Text: html.UnescapeString(jsonx.Str(legacy, "full_text")),
+		Lang: jsonx.Str(legacy, "lang"),
 		// X keeps `source` on the result itself, not under `legacy` like
 		// the v1.1 payload did.
 		Source: jsonx.FirstNonEmpty(jsonx.Str(data, "source"), jsonx.Str(legacy, "source")),
@@ -168,7 +171,7 @@ func Parse(c *twitg0.Client, data map[string]any, user *users.User) *Tweet {
 	t.URLs = jsonx.Slice(entities, "urls")
 	switch noteText, ok := jsonx.Dig(note, "result", "text").(string); {
 	case ok:
-		t.FullText = noteText
+		t.FullText = html.UnescapeString(noteText)
 	case t.RetweetedTweet != nil:
 		// A retweet's own text is hard-truncated; the untruncated wording
 		// only exists on the retweeted tweet.
