@@ -2,6 +2,7 @@ package twitg0
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -49,9 +50,17 @@ func TestLiveGuest(t *testing.T) {
 	if u.ScreenName == "" || u.ID == "" {
 		t.Fatalf("empty user: %+v", u)
 	}
-	u2, err := g.GetUserByID(ctx, u.ID)
-	if err != nil || u2.ScreenName != u.ScreenName {
+	// Cloudflare blocks this one path from some networks; that says
+	// nothing about the client, so it is logged rather than failed.
+	switch u2, err := g.GetUserByID(ctx, u.ID); {
+	case errors.Is(err, ErrForbidden):
+		t.Logf("UserByRestId is blocked from this network: %.60v", err)
+	case err != nil || u2.ScreenName != u.ScreenName:
 		t.Fatalf("by id: %v %+v", err, u2)
+	}
+	page, err := g.GetUserTweets(ctx, u.ID, 5, "")
+	if err != nil || page.Len() == 0 {
+		t.Fatalf("user tweets: %v", err)
 	}
 	tw, err := g.GetTweetByID(ctx, "20")
 	if err != nil {
