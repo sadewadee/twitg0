@@ -10,7 +10,7 @@ It keeps up with X as it is today — most importantly the `x-client-transaction
 client, _ := twitg0.New()
 client.LoadCookies("cookies.json") // auth_token and ct0 are enough
 
-page, err := client.SearchTweet(ctx, "golang", twitg0.SearchLatest, 20, "")
+page, err := search.Tweets(ctx, client, "golang", search.Latest, 20, "")
 for err == nil && page.Len() > 0 {
     for _, t := range page.Items {
         fmt.Println(t.User.ScreenName, t.FullText)
@@ -31,7 +31,7 @@ Go 1.24+. The core imports one module outside the standard library (`golang.org/
 
 - **One static binary.** No Python runtime, no virtualenv, no `lxml` wheels on the server.
 - **Concurrency without ceremony.** A `Client` is safe to share between goroutines; every call takes a `context.Context`.
-- **Typed results.** `*Tweet`, `*User`, `*Result[T]` — and `Raw` is always there when X ships a field we have not modelled yet.
+- **Typed results.** `*tweets.Tweet`, `*users.User`, `*twitg0.Result[T]` — and `Raw` is always there when X ships a field we have not modelled yet.
 - **Errors you can branch on.** `errors.Is(err, twitg0.ErrTooManyRequests)`, then `err.(*twitg0.APIError).RateLimitReset()`.
 
 ## Log in with cookies
@@ -56,9 +56,11 @@ Cookies are only ever sent to `x.com` / `twitter.com` hosts; media CDNs never se
 ```go
 guest, _ := twitg0.NewGuest()
 guest.Activate(ctx)
-user, _ := guest.GetUserByScreenName(ctx, "golang")
-tweet, _ := guest.GetTweetByID(ctx, "20")
+user, _ := users.GetByScreenName(ctx, guest, "golang")
+tweet, _ := tweets.GetByID(ctx, guest, "20", "")
 ```
+
+A guest client is an ordinary `*twitg0.Client`; X only lets it read public profiles and tweets.
 
 ## Pagination
 
@@ -103,20 +105,30 @@ It runs the same calls through both transports and prints which ones X lets thro
 
 The transport is an interface, so any client with a `Do(*http.Request)` method plugs in the same way. Without `impersonate`, proxies work out of the box: `twitg0.WithProxy("socks5://127.0.0.1:1080")`.
 
-## What is covered
+## Layout
 
-| Area | Calls |
+The root package holds the `Client` (cookies, guest mode, proxy, transport), the errors and `Result`. Every call lives in the package for its area and takes the client as its second argument:
+
+```go
+tw, err := tweets.GetByID(ctx, client, "20", "")
+err = tweets.Favorite(ctx, client, tw.ID)
+u, err := users.GetByScreenName(ctx, client, "golang")
+err = u.Follow(ctx) // objects keep the client they were fetched with
+```
+
+| Package | Calls |
 | --- | --- |
-| Search | `SearchTweet`, `SearchUser`, `SearchTweetsByDate`, `BuildQuery` |
-| Tweets | `GetTweetByID` (with replies and thread), `GetTweetsByIDs`, `CreateTweet` (replies, polls, media, long posts, communities), `DeleteTweet`, like / retweet / pin, scheduled tweets |
-| Timelines | `GetTimeline`, `GetLatestTimeline`, `GetUserTweets`, `GetUserHighlightsTweets`, `GetUserMentions` |
-| Media | `UploadMedia` (chunked, with processing wait), alt text, `Media.Download`, `Media.GetSubtitles`, `Stream.Download` |
-| Users | lookup, follow / block / mute, followers / following (and ids), `UpdateProfile` |
-| Direct messages | `SendDM`, history, inbox, reactions, groups |
-| Lists, bookmarks, communities | create / edit / delete, members, timelines, folders |
-| Trends, geo, notifications | `GetTrends`, `GetPlaceTrends`, `SearchGeo`, `GetNotifications` |
-| Streaming | `GetStreamingSession` — live tweet engagement and DM events |
-| Spaces | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
+| `search` | `Tweets`, `Users`, `TweetsByDate`, `GetUserMentions`, `BuildQuery` |
+| `tweets` | `GetByID` (with replies and thread), `GetByIDs`, `GetThread`, `Create` (replies, polls, media, long posts, communities), `Delete`, `Favorite` / `Retweet` / `Pin`, scheduled tweets |
+| `timelines` | `GetHome`, `GetLatest`, `GetUserTweets`, `GetUserHighlights` |
+| `media` | `Upload` (chunked, with processing wait), alt text, `Media.Download`, `Media.GetSubtitles`, `Stream.Download` |
+| `users` | `GetByID`, `GetByScreenName`, `Me`, follow / block / mute, followers / following (and ids), `UpdateProfile` |
+| `dm` | `Send`, history, inbox, reactions, groups |
+| `lists`, `bookmarks`, `communities` | create / edit / delete, members, timelines, folders |
+| `trends`, `geo`, `notifications` | `trends.Get`, `trends.GetPlaceTrends`, `geo.Search`, `notifications.Get` |
+| `streaming` | `Open` — live tweet engagement and DM events |
+| `spaces` | lookup, search, HLS stream URL, chat history, create / schedule / end, moderation |
+| `impersonate` | a Chrome-like transport for Cloudflare 403s |
 
 Not supported: password login (X retired it), the captcha-solver account unlock, and the WebRTC side of Spaces (speaking and listening in a room, live chat over WebSocket).
 

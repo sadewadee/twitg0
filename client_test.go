@@ -1,4 +1,4 @@
-package twitg0
+package twitg0_test
 
 import (
 	"bytes"
@@ -7,17 +7,17 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/sadewadee/twitg0"
+	"github.com/sadewadee/twitg0/internal/core"
+	"github.com/sadewadee/twitg0/internal/fakex"
+	"github.com/sadewadee/twitg0/users"
 )
 
-const userJSON = `{"data":{"user":{"result":{"__typename":"User","rest_id":"42",
- "core":{"name":"Gopher","screen_name":"gopher","created_at":"Thu Feb 11 18:04:38 +0000 2010"},
- "relationship_counts":{"followers":7,"following":0},
- "legacy":{"followers_count":1,"friends_count":3,"listed_count":9,"description":"hi"}}}}}`
-
 func TestRequestPipeline(t *testing.T) {
-	c, fx := newTestClient(t)
-	fx.on("UserByScreenName", userJSON)
-	u, err := c.GetUserByScreenName(context.Background(), "gopher")
+	c, fx := fakex.NewClient(t)
+	fx.On("UserByScreenName", fakex.UserJSON)
+	u, err := users.GetByScreenName(context.Background(), c, "gopher")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestRequestPipeline(t *testing.T) {
 	if u.CreatedAtTime().Year() != 2010 {
 		t.Fatalf("bad time: %v", u.CreatedAtTime())
 	}
-	call := fx.last("UserByScreenName")
+	call := fx.Last("UserByScreenName")
 	if call.Header.Get("X-Client-Transaction-Id") == "" {
 		t.Error("missing transaction id")
 	}
@@ -40,101 +40,81 @@ func TestRequestPipeline(t *testing.T) {
 }
 
 func TestErrorMapping(t *testing.T) {
-	c, fx := newTestClient(t)
+	c, fx := fakex.NewClient(t)
 	ctx := context.Background()
 
-	fx.onStatus("UserByScreenName", 404, `{}`)
-	_, err := c.GetUserByScreenName(ctx, "x")
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("want ErrNotFound, got %v", err)
+	fx.OnStatus("UserByScreenName", 404, `{}`)
+	_, err := users.GetByScreenName(ctx, c, "x")
+	if !errors.Is(err, twitg0.ErrNotFound) {
+		t.Fatalf("want twitg0.ErrNotFound, got %v", err)
 	}
 
-	fx.onStatus("UserByScreenName", 429, `{"errors":[{"code":88,"message":"Rate limit exceeded"}]}`)
-	fx.on("user_state.json", `{"userState":"suspended"}`)
-	_, err = c.GetUserByScreenName(ctx, "x")
-	if !errors.Is(err, ErrAccountSuspended) {
-		t.Fatalf("want ErrAccountSuspended, got %v", err)
+	fx.OnStatus("UserByScreenName", 429, `{"errors":[{"code":88,"message":"Rate limit exceeded"}]}`)
+	fx.On("user_state.json", `{"userState":"suspended"}`)
+	_, err = users.GetByScreenName(ctx, c, "x")
+	if !errors.Is(err, twitg0.ErrAccountSuspended) {
+		t.Fatalf("want twitg0.ErrAccountSuspended, got %v", err)
 	}
-	fx.onStatus("user_state.json", 429, `{}`)
-	_, err = c.GetUserByScreenName(ctx, "x")
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) || !errors.Is(err, ErrTooManyRequests) || apiErr.Code != 88 {
-		t.Fatalf("want ErrTooManyRequests code 88, got %v", err)
-	}
-
-	fx.on("UserByScreenName", `{"errors":[{"code":326,"message":"locked"}]}`)
-	if _, err = c.GetUserByScreenName(ctx, "x"); !errors.Is(err, ErrAccountLocked) {
-		t.Fatalf("want ErrAccountLocked, got %v", err)
+	fx.OnStatus("user_state.json", 429, `{}`)
+	_, err = users.GetByScreenName(ctx, c, "x")
+	var apiErr *twitg0.APIError
+	if !errors.As(err, &apiErr) || !errors.Is(err, twitg0.ErrTooManyRequests) || apiErr.Code != 88 {
+		t.Fatalf("want twitg0.ErrTooManyRequests code 88, got %v", err)
 	}
 
-	fx.on("UserByScreenName", `{"data":{}}`)
-	if _, err = c.GetUserByScreenName(ctx, "x"); !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("want ErrUserNotFound, got %v", err)
+	fx.On("UserByScreenName", `{"errors":[{"code":326,"message":"locked"}]}`)
+	if _, err = users.GetByScreenName(ctx, c, "x"); !errors.Is(err, twitg0.ErrAccountLocked) {
+		t.Fatalf("want twitg0.ErrAccountLocked, got %v", err)
+	}
+
+	fx.On("UserByScreenName", `{"data":{}}`)
+	if _, err = users.GetByScreenName(ctx, c, "x"); !errors.Is(err, twitg0.ErrUserNotFound) {
+		t.Fatalf("want twitg0.ErrUserNotFound, got %v", err)
 	}
 }
 
 func TestCookiesNeverLeaveX(t *testing.T) {
-	c, fx := newTestClient(t)
-	fx.on("pbs.twimg.com", `img`)
-	if _, err := c.download(context.Background(), "https://pbs.twimg.com/media/a.jpg"); err != nil {
+	c, fx := fakex.NewClient(t)
+	fx.On("pbs.twimg.com", `img`)
+	if _, err := core.From(c).Download(context.Background(), "https://pbs.twimg.com/media/a.jpg"); err != nil {
 		t.Fatal(err)
 	}
-	if got := fx.last("pbs.twimg.com").Header.Get("Cookie"); got != "" {
+	if got := fx.Last("pbs.twimg.com").Header.Get("Cookie"); got != "" {
 		t.Fatalf("cookie leaked to a third-party host: %q", got)
 	}
 }
 
 func TestParseCookies(t *testing.T) {
-	flat, err := ParseCookies([]byte(`{"auth_token":"a","ct0":"b"}`))
+	flat, err := twitg0.ParseCookies([]byte(`{"auth_token":"a","ct0":"b"}`))
 	if err != nil || flat["ct0"] != "b" {
 		t.Fatal(flat, err)
 	}
-	list, err := ParseCookies([]byte(`[{"name":"auth_token","value":"a","domain":".x.com"},{"name":"ct0","value":"b"}]`))
+	list, err := twitg0.ParseCookies([]byte(`[{"name":"auth_token","value":"a","domain":".x.com"},{"name":"ct0","value":"b"}]`))
 	if err != nil || list["auth_token"] != "a" || len(list) != 2 {
 		t.Fatal(list, err)
 	}
 }
 
-func TestResultOverflow(t *testing.T) {
-	fetched := 0
-	var fetch pageFunc[int]
-	fetch = func(_ context.Context, cursor string) (*Result[int], error) {
-		fetched++
-		return newResult([]int{6, 7}, 2, "", "", fetch), nil
-	}
-	r := newResult([]int{1, 2, 3, 4, 5}, 2, "next", "", fetch)
-	var got []int
-	for v, err := range r.All(context.Background()) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, v)
-	}
-	if len(got) != 7 || fetched != 1 {
-		t.Fatalf("got %v after %d fetches", got, fetched)
-	}
-}
-
 func TestDefaultHeadersAndDecoding(t *testing.T) {
-	c, fx := newTestClient(t)
+	c, fx := fakex.NewClient(t)
 	var zbuf bytes.Buffer
 	zw := gzip.NewWriter(&zbuf)
-	zw.Write([]byte(userJSON))
+	zw.Write([]byte(fakex.UserJSON))
 	zw.Close()
-	fx.onFunc("UserByScreenName", func(fakeCall) (int, string) { return 200, zbuf.String() })
-	fx.encoding = "gzip"
-	u, err := c.GetUserByScreenName(context.Background(), "gopher")
+	fx.OnFunc("UserByScreenName", func(fakex.Call) (int, string) { return 200, zbuf.String() })
+	fx.Encoding = "gzip"
+	u, err := users.GetByScreenName(context.Background(), c, "gopher")
 	if err != nil || u.ID != "42" {
 		t.Fatalf("gzip body not decoded: %v %+v", err, u)
 	}
-	h := fx.last("UserByScreenName").Header
+	h := fx.Last("UserByScreenName").Header
 	if h.Get("Accept") != "*/*" || h.Get("Accept-Encoding") != "gzip, deflate" || h.Get("Connection") != "keep-alive" {
 		t.Errorf("default headers missing: %v", h)
 	}
 }
 
 func TestSetProxy(t *testing.T) {
-	c, err := New(WithProxy("http://127.0.0.1:8080"))
+	c, err := twitg0.New(twitg0.WithProxy("http://127.0.0.1:8080"))
 	if err != nil || c.Proxy() != "http://127.0.0.1:8080" {
 		t.Fatal(c.Proxy(), err)
 	}
@@ -144,11 +124,57 @@ func TestSetProxy(t *testing.T) {
 	if err := c.SetProxy("not a url"); err == nil {
 		t.Error("an invalid proxy must be refused")
 	}
-	if _, err := New(WithProxy("not a url")); err == nil {
+	if _, err := twitg0.New(twitg0.WithProxy("not a url")); err == nil {
 		t.Error("an invalid proxy must be refused")
 	}
-	own, _ := newTestClient(t)
+	own, _ := fakex.NewClient(t)
 	if err := own.SetProxy("http://127.0.0.1:8080"); err == nil {
 		t.Error("SetProxy must not silently do nothing on a custom transport")
+	}
+}
+
+func TestGuestClient(t *testing.T) {
+	c, fx := fakex.NewGuestClient(t)
+	if !c.IsGuest() {
+		t.Fatal("NewGuest must make a guest client")
+	}
+	fx.On("guest/activate.json", `{"guest_token":"g123"}`)
+	if err := c.Activate(context.Background()); err != nil || c.GuestToken() != "g123" {
+		t.Fatalf("activate: %q, %v", c.GuestToken(), err)
+	}
+	if h := fx.Last("guest/activate.json").Header; h.Get("X-Guest-Token") != "" || h.Get("X-Csrf-Token") != "" {
+		t.Errorf("activation headers: %v", h)
+	}
+	fx.On("UserByScreenName", fakex.UserJSON)
+	if _, err := users.GetByScreenName(context.Background(), c, "gopher"); err != nil {
+		t.Fatal(err)
+	}
+	h := fx.Last("UserByScreenName").Header
+	if h.Get("X-Guest-Token") != "g123" || h.Get("X-Twitter-Auth-Type") != "" || h.Get("X-Csrf-Token") != "" {
+		t.Errorf("guest headers: %v", h)
+	}
+
+	logged, _ := fakex.NewClient(t)
+	if logged.IsGuest() || logged.Activate(context.Background()) == nil {
+		t.Error("Activate is for guest clients only")
+	}
+}
+
+func TestExtDroppedOnAccountSwitch(t *testing.T) {
+	c, _ := fakex.NewClient(t)
+	s := core.From(c)
+	type key struct{}
+	made := 0
+	get := func() any { return s.Ext(key{}, func() any { made++; return made }) }
+	if get() != 1 || get() != 1 {
+		t.Fatal("Ext must cache")
+	}
+	c.SetCookies(map[string]string{"auth_token": "other"})
+	if get() != 2 {
+		t.Error("SetCookies must drop per-account state")
+	}
+	c.ClearCookies()
+	if get() != 3 {
+		t.Error("ClearCookies must drop per-account state")
 	}
 }

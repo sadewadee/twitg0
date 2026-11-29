@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/sadewadee/twitg0"
+	"github.com/sadewadee/twitg0/search"
 )
 
 func main() {
@@ -28,7 +29,7 @@ func main() {
 		log.Fatalf("cookies are stale - export them again (err: %v)", err)
 	}
 
-	page, err := client.SearchTweet(ctx, os.Args[2], twitg0.SearchLatest, 20, "")
+	page, err := search.Tweets(ctx, client, os.Args[2], search.Latest, 20, "")
 	for n := 0; err == nil && page.Len() > 0 && n < 3; n++ {
 		for _, t := range page.Items {
 			fmt.Printf("%s @%s: %s\n", t.CreatedAt, t.User.ScreenName, t.FullText)

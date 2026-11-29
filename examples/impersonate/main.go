@@ -15,6 +15,9 @@ import (
 
 	"github.com/sadewadee/twitg0"
 	"github.com/sadewadee/twitg0/impersonate"
+	"github.com/sadewadee/twitg0/timelines"
+	"github.com/sadewadee/twitg0/tweets"
+	"github.com/sadewadee/twitg0/users"
 )
 
 func main() {
@@ -40,15 +43,15 @@ func probe(name string, transport twitg0.Doer) {
 	}
 	fmt.Printf("%s\n", name)
 	report("  activate guest token ", guest.Activate(ctx))
-	user, err := guest.GetUserByScreenName(ctx, "golang")
+	user, err := users.GetByScreenName(ctx, guest, "golang")
 	report("  UserByScreenName     ", err)
 	if user != nil {
-		_, err = guest.GetUserByID(ctx, user.ID)
+		_, err = users.GetByID(ctx, guest, user.ID)
 		report("  UserByRestId         ", err)
-		_, err = guest.GetUserTweets(ctx, user.ID, 5, "")
+		_, err = timelines.GetUserTweets(ctx, guest, user.ID, timelines.TweetTypeTweets, 5, "")
 		report("  UserTweets           ", err)
 	}
-	_, err = guest.GetTweetByID(ctx, "20")
+	_, err = tweets.GetByID(ctx, guest, "20", "")
 	report("  TweetResultByRestId  ", err)
 }
 

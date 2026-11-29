@@ -7,6 +7,8 @@ import (
 	"log"
 
 	"github.com/sadewadee/twitg0"
+	"github.com/sadewadee/twitg0/tweets"
+	"github.com/sadewadee/twitg0/users"
 )
 
 func main() {
@@ -18,13 +20,13 @@ func main() {
 	if err := guest.Activate(ctx); err != nil {
 		log.Fatal(err)
 	}
-	user, err := guest.GetUserByScreenName(ctx, "golang")
+	user, err := users.GetByScreenName(ctx, guest, "golang")
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Printf("%s (@%s): %d followers\n", user.Name, user.ScreenName, user.FollowersCount)
 
-	tweet, err := guest.GetTweetByID(ctx, "20")
+	tweet, err := tweets.GetByID(ctx, guest, "20", "")
 	if err != nil {
 		log.Fatal(err)
 	}
