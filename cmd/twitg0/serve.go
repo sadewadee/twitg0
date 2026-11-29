@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -270,11 +271,35 @@ func (s *server) searchTweets(ctx context.Context, c *twitg0.Client, r *http.Req
 	if c.IsGuest() {
 		return nil, errNeedsLogin
 	}
-	page, err := search.Tweets(ctx, c, q, product, count, r.URL.Query().Get("cursor"))
+	f, filtered, err := accountFilter(r)
 	if err != nil {
 		return nil, err
 	}
-	return tweetPage(page, wantRaw(r)), nil
+	raw := wantRaw(r)
+	if !filtered {
+		page, err := search.Tweets(ctx, c, q, product, count, r.URL.Query().Get("cursor"))
+		if err != nil {
+			return nil, err
+		}
+		return tweetPage(page, raw), nil
+	}
+	kept, next, dropped, err := collectFiltered(ctx, count, r.URL.Query().Get("cursor"),
+		func(ctx context.Context, cursor string) ([]*tweets.Tweet, string, error) {
+			page, err := search.Tweets(ctx, c, q, product, count, cursor)
+			if err != nil {
+				return nil, "", err
+			}
+			return append(page.Items, page.Buffered()...), page.NextCursor, nil
+		},
+		func(t *tweets.Tweet) bool { return f.Match(t.User) })
+	if err != nil {
+		return nil, err
+	}
+	out := pageJSON[tweetJSON]{Items: []tweetJSON{}, NextCursor: next, FilteredOut: &dropped}
+	for _, t := range kept {
+		out.Items = append(out.Items, *toTweet(t, raw))
+	}
+	return out, nil
 }
 
 func (s *server) searchUsers(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
@@ -285,16 +310,130 @@ func (s *server) searchUsers(ctx context.Context, c *twitg0.Client, r *http.Requ
 	if c.IsGuest() {
 		return nil, errNeedsLogin
 	}
-	page, err := search.Users(ctx, c, q, count, r.URL.Query().Get("cursor"))
+	f, filtered, err := accountFilter(r)
 	if err != nil {
 		return nil, err
 	}
+	fetch := func(ctx context.Context, cursor string) ([]*users.User, string, error) {
+		page, err := search.Users(ctx, c, q, count, cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		return append(page.Items, page.Buffered()...), page.NextCursor, nil
+	}
 	raw := wantRaw(r)
-	out := pageJSON[userJSON]{Items: []userJSON{}, NextCursor: page.NextCursor}
-	for _, u := range append(page.Items, page.Buffered()...) {
+	out := pageJSON[userJSON]{Items: []userJSON{}}
+	var list []*users.User
+	if filtered {
+		var dropped int
+		if list, out.NextCursor, dropped, err = collectFiltered(ctx, count, r.URL.Query().Get("cursor"), fetch, f.Match); err != nil {
+			return nil, err
+		}
+		out.FilteredOut = &dropped
+	} else if list, out.NextCursor, err = fetch(ctx, r.URL.Query().Get("cursor")); err != nil {
+		return nil, err
+	}
+	for _, u := range list {
 		out.Items = append(out.Items, *toUser(u, raw))
 	}
 	return out, nil
+}
+
+// filterPageBudget is how many X pages one filtered request may read:
+// each is another call on the account.
+const filterPageBudget = 5
+
+// collectFiltered reads X pages from cursor on, keeping the items keep
+// accepts, until count are kept, the page budget is spent or the results
+// end. next is the cursor past the last page read, "" when X returned an
+// empty page (the end). A failure after the first page ends the request
+// early with what was collected.
+func collectFiltered[T any](ctx context.Context, count int, cursor string,
+	fetch func(ctx context.Context, cursor string) ([]T, string, error), keep func(T) bool) (kept []T, next string, dropped int, err error) {
+	next = cursor
+	for pages := 0; pages < filterPageBudget; pages++ {
+		items, cur, err := fetch(ctx, next)
+		if err != nil {
+			if pages == 0 {
+				return nil, "", 0, err
+			}
+			break
+		}
+		if len(items) == 0 {
+			return kept, "", dropped, nil
+		}
+		for _, it := range items {
+			if keep(it) {
+				kept = append(kept, it)
+			} else {
+				dropped++
+			}
+		}
+		next = cur
+		if len(kept) >= count || next == "" {
+			break
+		}
+	}
+	return kept, next, dropped, nil
+}
+
+// accountFilter reads the account filter parameters; filtered is false
+// when none sets a condition.
+func accountFilter(r *http.Request) (f users.Filter, filtered bool, err error) {
+	q := r.URL.Query()
+	intParam := func(name string, min int) (int, error) {
+		v := q.Get(name)
+		if v == "" {
+			return 0, nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < min {
+			return 0, badRequest{fmt.Sprintf("%s must be a whole number of at least %d", name, min)}
+		}
+		return n, nil
+	}
+	boolParam := func(name string) (bool, error) {
+		v := q.Get(name)
+		if v == "" {
+			return false, nil
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return false, badRequest{name + " must be true or false"}
+		}
+		return b, nil
+	}
+	if f.MinFollowers, err = intParam("min_followers", 0); err != nil {
+		return
+	}
+	if f.MaxFollowers, err = intParam("max_followers", 1); err != nil {
+		return
+	}
+	if f.MaxFollowers > 0 && f.MaxFollowers < f.MinFollowers {
+		return f, false, badRequest{"max_followers must not be below min_followers"}
+	}
+	days, err := intParam("min_account_age_days", 0)
+	if err != nil {
+		return
+	}
+	f.MinAccountAge = time.Duration(days) * 24 * time.Hour
+	if v := q.Get("min_follow_ratio"); v != "" {
+		x, perr := strconv.ParseFloat(v, 64)
+		if perr != nil || x < 0 || math.IsNaN(x) || math.IsInf(x, 0) {
+			return f, false, badRequest{"min_follow_ratio must be a number of at least 0"}
+		}
+		f.MinFollowRatio = x
+	}
+	for name, dst := range map[string]*bool{
+		"has_bio": &f.HasBio, "has_website": &f.HasWebsite, "has_email": &f.HasEmail,
+		"exclude_default_avatar": &f.ExcludeDefaultAvatar, "exclude_automated": &f.ExcludeAutomated,
+		"business_only": &f.BusinessOnly,
+	} {
+		if *dst, err = boolParam(name); err != nil {
+			return
+		}
+	}
+	return f, !f.IsZero(), nil
 }
 
 func searchParams(r *http.Request) (string, int, error) {
@@ -326,21 +465,31 @@ func wantRaw(r *http.Request) bool {
 // --- response shapes; openapi.yaml describes them ---
 
 type userJSON struct {
-	ID              string         `json:"id"`
-	ScreenName      string         `json:"screen_name"`
-	Name            string         `json:"name"`
-	Description     string         `json:"description"`
-	Location        string         `json:"location,omitempty"`
-	URL             string         `json:"url,omitempty"`
-	ProfileImageURL string         `json:"profile_image_url,omitempty"`
-	CreatedAt       *time.Time     `json:"created_at,omitempty"`
-	FollowersCount  int            `json:"followers_count"`
-	FollowingCount  int            `json:"following_count"`
-	TweetsCount     int            `json:"tweets_count"`
-	ListedCount     int            `json:"listed_count"`
-	Verified        bool           `json:"verified"`
-	IsBlueVerified  bool           `json:"is_blue_verified"`
-	Raw             map[string]any `json:"raw,omitempty"`
+	ID              string     `json:"id"`
+	ScreenName      string     `json:"screen_name"`
+	Name            string     `json:"name"`
+	Description     string     `json:"description"`
+	Location        string     `json:"location,omitempty"`
+	URL             string     `json:"url,omitempty"`
+	ProfileImageURL string     `json:"profile_image_url,omitempty"`
+	CreatedAt       *time.Time `json:"created_at,omitempty"`
+	FollowersCount  int        `json:"followers_count"`
+	FollowingCount  int        `json:"following_count"`
+	TweetsCount     int        `json:"tweets_count"`
+	ListedCount     int        `json:"listed_count"`
+	Verified        bool       `json:"verified"`
+	IsBlueVerified  bool       `json:"is_blue_verified"`
+	// Contact and account details for prospecting.
+	Website             string         `json:"website,omitempty"`
+	DescriptionURLs     []string       `json:"description_urls"`
+	Emails              []string       `json:"emails"`
+	VerifiedType        string         `json:"verified_type,omitempty"`
+	BusinessAccount     map[string]any `json:"business_account,omitempty"`
+	IsBusiness          bool           `json:"is_business"`
+	DefaultProfileImage bool           `json:"default_profile_image"`
+	IsAutomated         bool           `json:"is_automated"`
+	Protected           bool           `json:"protected"`
+	Raw                 map[string]any `json:"raw,omitempty"`
 }
 
 type mediaJSON struct {
@@ -375,6 +524,9 @@ type tweetJSON struct {
 type pageJSON[T any] struct {
 	Items      []T    `json:"items"`
 	NextCursor string `json:"next_cursor,omitempty"`
+	// FilteredOut is set when account filters were applied: how many
+	// results they dropped.
+	FilteredOut *int `json:"filtered_out,omitempty"`
 }
 
 func timePtr(t time.Time) *time.Time {
@@ -396,6 +548,9 @@ func toUser(u *users.User, raw bool) *userJSON {
 		FollowersCount: u.FollowersCount, FollowingCount: u.FollowingCount,
 		TweetsCount: u.StatusesCount, ListedCount: u.ListedCount,
 		Verified: u.Verified, IsBlueVerified: u.IsBlueVerified,
+		Website: u.Website(), DescriptionURLs: u.ExpandedDescriptionURLs(), Emails: u.Emails(),
+		VerifiedType: u.VerifiedType, BusinessAccount: u.BusinessAccount(), IsBusiness: u.IsBusiness(),
+		DefaultProfileImage: u.HasDefaultAvatar(), IsAutomated: u.IsAutomated, Protected: u.Protected,
 	}
 	if raw {
 		out.Raw = u.Raw

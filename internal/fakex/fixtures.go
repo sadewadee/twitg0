@@ -113,3 +113,34 @@ const UserJSON = `{"data":{"user":{"result":{"__typename":"User","rest_id":"42",
  "core":{"name":"Gopher","screen_name":"gopher","created_at":"Thu Feb 11 18:04:38 +0000 2010"},
  "relationship_counts":{"followers":7,"following":0},
  "legacy":{"followers_count":1,"friends_count":3,"listed_count":9,"description":"hi"}}}}}`
+
+// UserResultJSON is a GraphQL user result for @screenName with the given
+// legacy fields (a JSON object body without braces, may be "") and extra
+// top-level fields (each starting with a comma, may be "").
+func UserResultJSON(id, screenName, legacy, top string) string {
+	if legacy != "" {
+		legacy = "," + legacy
+	}
+	return fmt.Sprintf(`{"__typename":"User","rest_id":%q,"core":{"screen_name":%q,"name":%q}`+
+		`,"legacy":{"screen_name":%q%s}%s}`, id, screenName, strings.ToUpper(screenName), screenName, legacy, top)
+}
+
+// UserEntryJSON is a timeline entry holding a user result.
+func UserEntryJSON(entryID, result string) string {
+	return fmt.Sprintf(`{"entryId":%q,"content":{"entryType":"TimelineTimelineItem","itemContent":`+
+		`{"itemType":"TimelineUser","user_results":{"result":%s}}}}`, entryID, result)
+}
+
+// TweetByUserEntryJSON is a timeline entry holding tweet id by the user
+// result given.
+func TweetByUserEntryJSON(entryID, id, userResult string) string {
+	return TweetReadEntryJSON(entryID, fmt.Sprintf(`{"itemType":"TimelineTweet","tweet_results":{"result":`+
+		`{"__typename":"Tweet","rest_id":%q,"core":{"user_results":{"result":%s}},"legacy":{"full_text":%q}}}}`,
+		id, userResult, "text "+id))
+}
+
+// SearchJSON is a SearchTimeline response with the given entries.
+func SearchJSON(entries ...string) string {
+	return `{"data":{"search_by_raw_query":{"search_timeline":{"timeline":{"instructions":[{"type":"TimelineAddEntries","entries":[` +
+		strings.Join(entries, ",") + `]}]}}}}}`
+}

@@ -14,6 +14,13 @@ info:
     fewer items than asked for. Stop on an empty `items`, not on a missing
     cursor.
 
+    Account filters (`min_followers`, `has_email`, `business_only`...) on the
+    search routes drop results by the account behind them. The server then
+    reads up to 5 X pages per request to collect `count` matches, and says
+    how many results it dropped in `filtered_out`. With filters on, a page
+    can be empty while more matches lie further on: stop on a missing
+    `next_cursor` instead, which marks the end of the results.
+
     Errors use HTTP status codes with a JSON body:
     `{"error": {"code": "...", "message": "..."}}`.
   license:
@@ -137,7 +144,9 @@ paths:
       tags: [search]
       operationId: searchTweets
       summary: Search tweets
-      description: Needs a server started with a logged-in account (`--account`, `--session` or `--cookies`); a guest server answers 403.
+      description: |
+        Needs a server started with a logged-in account (`--account`, `--session` or `--cookies`); a guest server answers 403.
+        The account filters apply to each tweet's author.
       parameters:
         - $ref: "#/components/parameters/Query"
         - name: product
@@ -150,6 +159,16 @@ paths:
         - $ref: "#/components/parameters/Count"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Raw"
+        - $ref: "#/components/parameters/MinFollowers"
+        - $ref: "#/components/parameters/MaxFollowers"
+        - $ref: "#/components/parameters/MinAccountAgeDays"
+        - $ref: "#/components/parameters/MinFollowRatio"
+        - $ref: "#/components/parameters/HasBio"
+        - $ref: "#/components/parameters/HasWebsite"
+        - $ref: "#/components/parameters/HasEmail"
+        - $ref: "#/components/parameters/ExcludeDefaultAvatar"
+        - $ref: "#/components/parameters/ExcludeAutomated"
+        - $ref: "#/components/parameters/BusinessOnly"
       responses:
         "200":
           description: One page of tweets.
@@ -182,6 +201,16 @@ paths:
         - $ref: "#/components/parameters/Count"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Raw"
+        - $ref: "#/components/parameters/MinFollowers"
+        - $ref: "#/components/parameters/MaxFollowers"
+        - $ref: "#/components/parameters/MinAccountAgeDays"
+        - $ref: "#/components/parameters/MinFollowRatio"
+        - $ref: "#/components/parameters/HasBio"
+        - $ref: "#/components/parameters/HasWebsite"
+        - $ref: "#/components/parameters/HasEmail"
+        - $ref: "#/components/parameters/ExcludeDefaultAvatar"
+        - $ref: "#/components/parameters/ExcludeAutomated"
+        - $ref: "#/components/parameters/BusinessOnly"
       responses:
         "200":
           description: One page of accounts.
@@ -248,10 +277,74 @@ components:
       schema:
         type: boolean
         default: false
+    MinFollowers:
+      name: min_followers
+      in: query
+      description: Account filter - keeps accounts with at least this many followers.
+      schema:
+        type: integer
+        minimum: 0
+    MaxFollowers:
+      name: max_followers
+      in: query
+      description: Account filter - keeps accounts with at most this many followers. Must not be below `min_followers`.
+      schema:
+        type: integer
+        minimum: 1
+    MinAccountAgeDays:
+      name: min_account_age_days
+      in: query
+      description: Account filter - keeps accounts at least this many days old (drops fresh spam accounts, and accounts whose age is unknown).
+      schema:
+        type: integer
+        minimum: 0
+    MinFollowRatio:
+      name: min_follow_ratio
+      in: query
+      description: Account filter - keeps accounts whose followers / following is at least this; follow-farm bots score low. An account following nobody has an infinite ratio when it has followers.
+      schema:
+        type: number
+        minimum: 0
+    HasBio:
+      name: has_bio
+      in: query
+      description: Account filter - `true` keeps accounts with a non-empty bio.
+      schema:
+        type: boolean
+    HasWebsite:
+      name: has_website
+      in: query
+      description: Account filter - `true` keeps accounts with a profile link.
+      schema:
+        type: boolean
+    HasEmail:
+      name: has_email
+      in: query
+      description: Account filter - `true` keeps accounts with at least one email address in the bio (see `emails`).
+      schema:
+        type: boolean
+    ExcludeDefaultAvatar:
+      name: exclude_default_avatar
+      in: query
+      description: Account filter - `true` drops accounts that still show the default profile picture.
+      schema:
+        type: boolean
+    ExcludeAutomated:
+      name: exclude_automated
+      in: query
+      description: Account filter - `true` drops accounts carrying X's "Automated" label.
+      schema:
+        type: boolean
+    BusinessOnly:
+      name: business_only
+      in: query
+      description: Account filter - `true` keeps business accounts only (see `is_business`).
+      schema:
+        type: boolean
   schemas:
     User:
       type: object
-      required: [id, screen_name, name, description, followers_count, following_count, tweets_count, listed_count, verified, is_blue_verified]
+      required: [id, screen_name, name, description, followers_count, following_count, tweets_count, listed_count, verified, is_blue_verified, description_urls, emails, is_business, default_profile_image, is_automated, protected]
       properties:
         id:
           type: string
@@ -285,6 +378,42 @@ components:
           type: boolean
         is_blue_verified:
           type: boolean
+        website:
+          type: string
+          description: The profile link expanded to the address it points to; `url` is X's t.co short link.
+          example: https://go.dev/
+        description_urls:
+          type: array
+          description: The links in the bio, expanded from their t.co form.
+          items:
+            type: string
+        emails:
+          type: array
+          description: |
+            Email addresses written in the bio, plain (`name@example.com`) or
+            obfuscated with bracketed separators (`name [at] example [dot] com`),
+            lower-cased. @handle mentions never match.
+          items:
+            type: string
+        verified_type:
+          type: string
+          description: The kind of verification, e.g. `Business` (the gold check) or `Government`.
+        business_account:
+          type: object
+          additionalProperties: true
+          description: X's business account object (it holds `affiliates_count`); absent for personal accounts.
+        is_business:
+          type: boolean
+          description: A business rather than a person - `verified_type` is `Business`, the account has a `business_account`, or it has a business professional profile.
+        default_profile_image:
+          type: boolean
+          description: The account still shows the default profile picture.
+        is_automated:
+          type: boolean
+          description: The account carries X's "Automated" label.
+        protected:
+          type: boolean
+          description: The account's posts are protected.
         raw:
           $ref: "#/components/schemas/Raw"
     Media:
@@ -363,6 +492,8 @@ components:
             $ref: "#/components/schemas/Tweet"
         next_cursor:
           type: string
+        filtered_out:
+          $ref: "#/components/schemas/FilteredOut"
     UserPage:
       type: object
       required: [items]
@@ -373,6 +504,11 @@ components:
             $ref: "#/components/schemas/User"
         next_cursor:
           type: string
+        filtered_out:
+          $ref: "#/components/schemas/FilteredOut"
+    FilteredOut:
+      type: integer
+      description: Present when account filters were applied - how many results they dropped on the X pages read for this response.
     Raw:
       type: object
       additionalProperties: true
