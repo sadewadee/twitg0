@@ -21,7 +21,7 @@ import (
 	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
-// X New run on three services, all driven with the session cookies and
+// X Spaces run on three services, all driven with the session cookies and
 // no API key:
 //
 //   - X GraphQL / REST for metadata and discovery (AudioSpaceById,
@@ -34,9 +34,9 @@ import (
 // The audio itself (the Janus WebRTC gateway) and the live chat WebSocket
 // are not implemented; listening works through the HLS URL of GetStream.
 
-// New errors.
+// Spaces errors.
 var (
-	// ErrSpace is the kind of every New failure that is not a plain X
+	// ErrSpace is the kind of every Spaces failure that is not a plain X
 	// API error: a refusal from proxsee or chatman, a Space that does not
 	// exist, a payload without the expected token.
 	ErrSpace = errors.New("space error")
@@ -93,7 +93,7 @@ type Space struct {
 	ID                   string
 	State                SpaceState
 	Title                string
-	MediaKey             string // resolves to the audio stream, see New.GetStream
+	MediaKey             string // resolves to the audio stream, see Spaces.GetStream
 	IsAvailableForReplay bool
 	CreatedAt            int64 // epoch milliseconds, like the next two
 	StartedAt            int64
@@ -101,7 +101,7 @@ type Space struct {
 	HostUserID           string
 	SpeakerIDs           []string
 	// SharingIDs are the ids of the tweets shared into the Space, for
-	// New.DeleteSharing.
+	// Spaces.DeleteSharing.
 	SharingIDs []string
 	// ChatToken is the chat token embedded in the payload; the only one
 	// left once the Space has ended.
@@ -282,8 +282,8 @@ func newChatMessage(raw map[string]any) *ChatMessage {
 	return msg
 }
 
-// SpaceChat is the chat access of a Space, as resolved by New.Chat.
-// History works for live New and for recorded replays.
+// SpaceChat is the chat access of a Space, as resolved by Spaces.Chat.
+// History works for live Spaces and for recorded replays.
 type SpaceChat struct {
 	ChatToken   string
 	Endpoint    string // base URL of the chat service holding the room
@@ -323,7 +323,7 @@ func (ch *SpaceChat) History(ctx context.Context, cursor string, limit int) (*tw
 	}), nil
 }
 
-// CreatedSpace is the outcome of New.CreateSpace: the broadcast and the
+// CreatedSpace is the outcome of Spaces.CreateSpace: the broadcast and the
 // credentials of its host.
 type CreatedSpace struct {
 	// BroadcastID is the id of the Space, the one every other method takes.
@@ -356,13 +356,13 @@ func newCreatedSpace(resp map[string]any) *CreatedSpace {
 
 // --- facade ---
 
-// New is the entry point for X New: discovery, the audio stream URL,
-// chat history, scheduling and ending New, and moderation.
+// Spaces is the entry point for X Spaces: discovery, the audio stream URL,
+// chat history, scheduling and ending Spaces, and moderation.
 //
-// A New value caches the Periscope login of the account and the chat
+// A Spaces value caches the Periscope login of the account and the chat
 // token of the Space it last moderated. Keep it around for a series of
 // calls, use one per Space when moderating several at once, and get a new
-// one from New after switching accounts.
+// one from Spaces after switching accounts.
 type Spaces struct {
 	// Proxsee and Chatman are the two Periscope APIs underneath, for the
 	// calls the facade has no shortcut for.
@@ -378,7 +378,7 @@ type Spaces struct {
 	retryDelay time.Duration
 }
 
-// New returns the entry point for X New. The value is cached on the
+// New returns the entry point for X Spaces. The value is cached on the
 // client, so the Periscope login behind it is done once; SetCookies and
 // ClearCookies drop it, so a login never outlives an account switch.
 func New(c *twitg0.Client) *Spaces {
@@ -393,7 +393,7 @@ func New(c *twitg0.Client) *Spaces {
 	}).(*Spaces)
 }
 
-// spacesKey is the Session.Ext key of the cached New handle.
+// spacesKey is the Session.Ext key of the cached Spaces handle.
 type spacesKey struct{}
 
 // spacesExtractID accepts a bare Space id or an x.com/i/spaces/<id> URL.
@@ -476,11 +476,11 @@ func (s *Spaces) GetSpaceWith(ctx context.Context, spaceID string, withReplays, 
 	return newSpace(data), nil
 }
 
-// Search searches New; an empty filter means SpaceSearchLive.
+// Search searches Spaces; an empty filter means SpaceSearchLive.
 //
 // X's search payload only carries the id of each Space. With hydrate the
 // ids are resolved through GetSpace, concurrently, so that Title, State and
-// the rest are populated; without it the New come back with their ID
+// the rest are populated; without it the Spaces come back with their ID
 // alone, for one request in total.
 func (s *Spaces) Search(ctx context.Context, query string, filter SpaceSearchFilter, hydrate bool) ([]*Space, error) {
 	if filter == "" {
@@ -595,7 +595,7 @@ func (s *Spaces) StreamURL(ctx context.Context, space *Space) (string, error) {
 
 // --- create / end ---
 
-// CreateSpaceOptions are the optional settings of New.CreateSpace.
+// CreateSpaceOptions are the optional settings of Spaces.CreateSpace.
 type CreateSpaceOptions struct {
 	Description string
 	Topics      []any
@@ -650,7 +650,7 @@ func (s *Spaces) CreateSpace(ctx context.Context, title string, controls SpaceCo
 }
 
 // PublishSpaceParams describes the Janus publisher a Space goes live with,
-// see New.PublishSpace.
+// see Spaces.PublishSpace.
 type PublishSpaceParams struct {
 	Title                string // sent as the broadcast status
 	Topics               []any
@@ -761,7 +761,7 @@ func (s *Spaces) CancelScheduledSpace(ctx context.Context, broadcastID string) e
 	return err
 }
 
-// GetScheduledSpaces lists the account's scheduled New. Each item is a
+// GetScheduledSpaces lists the account's scheduled Spaces. Each item is a
 // broadcast: id, state ("NOT_STARTED"), scheduled_start, media_key and more.
 func (s *Spaces) GetScheduledSpaces(ctx context.Context) ([]map[string]any, error) {
 	if err := s.Proxsee.Login(ctx, true); err != nil {
@@ -789,7 +789,7 @@ func (s *Spaces) GetScheduledSpaces(ctx context.Context) ([]map[string]any, erro
 // --- chatman session ---
 
 // chatToken resolves the chat token of a Space: the one of its stream, or
-// the one embedded in the Space payload. Ended New answer 404 on
+// the one embedded in the Space payload. Ended Spaces answer 404 on
 // live_video_stream/status and only have the latter.
 func (s *Spaces) chatToken(ctx context.Context, space *Space) (string, error) {
 	if space == nil {
@@ -893,7 +893,7 @@ func (s *Spaces) Join(ctx context.Context, space *Space, joinAsAdmin, shouldAuto
 }
 
 // RequestToSpeak asks to become a speaker and returns the session id the
-// host approves (see Approve). It works on New that take requests
+// host approves (see Approve). It works on Spaces that take requests
 // (SpaceSpeakersByApproval); where everyone may speak X answers 403, the
 // request being pointless.
 func (s *Spaces) RequestToSpeak(ctx context.Context, space *Space) (string, error) {
@@ -989,7 +989,7 @@ func (s *Spaces) Chat(ctx context.Context, space *Space) (*SpaceChat, error) {
 	}, nil
 }
 
-// LiveChatOptions are the optional parameters of New.StreamLiveChat.
+// LiveChatOptions are the optional parameters of Spaces.StreamLiveChat.
 type LiveChatOptions struct {
 	SessionID string
 	Cursor    string

@@ -145,7 +145,7 @@ func TestProxseeLoginFailures(t *testing.T) {
 		}
 	}
 
-	// A failure of the X query is an X error, not a New one.
+	// A failure of the X query is an X error, not a Spaces one.
 	c, fx := fakex.NewClient(t)
 	fx.OnStatus("AuthenticatePeriscope", 401, `{}`)
 	if err := New(c).Proxsee.Login(ctx, false); !errors.Is(err, twitg0.ErrUnauthorized) || errors.Is(err, ErrSpace) {

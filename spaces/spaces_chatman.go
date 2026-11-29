@@ -19,8 +19,8 @@ import (
 // Every request is authorised with a guest-service token obtained from
 // proxsee and carries the chat access token of the Space in its body. The
 // client therefore talks to one Space at a time: the one whose token was
-// last given to Initialize. The New facade takes care of that; drive two
-// New concurrently through two New values.
+// last given to Initialize. The Spaces facade takes care of that; drive two
+// Spaces concurrently through two Spaces values.
 //
 // Every method returns the decoded response object as is.
 type ChatmanAPI struct {

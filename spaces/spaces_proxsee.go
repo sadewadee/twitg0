@@ -13,7 +13,7 @@ import (
 	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
-// Hosts and identifiers of the Periscope services behind New, as found in
+// Hosts and identifiers of the Periscope services behind Spaces, as found in
 // the web bundle.
 const (
 	proxseeHost       = "https://proxsee-cf.pscp.tv"
@@ -166,7 +166,7 @@ func (p *ProxseeAPI) headers() http.Header {
 // Login exchanges an AuthenticatePeriscope JWT for a proxsee session. It is
 // a no-op once logged in, and every other method calls it on demand, so an
 // explicit call is only needed to pass createUser: true, which lets proxsee
-// create the Periscope user of an account that never used New.
+// create the Periscope user of an account that never used Spaces.
 func (p *ProxseeAPI) Login(ctx context.Context, createUser bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -246,7 +246,7 @@ func (p *ProxseeAPI) DisplayName() string { return p.userField("display_name") }
 // --- broadcast lifecycle ---
 
 // CreateBroadcast creates a broadcast from metadata (see
-// New.CreateSpace for the Space defaults). The response holds broadcast,
+// Spaces.CreateSpace for the Space defaults). The response holds broadcast,
 // access_token, room_id, stream_name, credential, webrtc_gw_url and more.
 func (p *ProxseeAPI) CreateBroadcast(ctx context.Context, metadata map[string]any) (map[string]any, error) {
 	return p.Post(ctx, "createBroadcast", metadata)
@@ -274,7 +274,7 @@ func (p *ProxseeAPI) CancelScheduledSpace(ctx context.Context, broadcastID strin
 	return p.Post(ctx, "cancelScheduledAudioBroadcast", core.Vars{"broadcast_id": broadcastID})
 }
 
-// GetScheduledSpaces lists the account's scheduled New.
+// GetScheduledSpaces lists the account's scheduled Spaces.
 func (p *ProxseeAPI) GetScheduledSpaces(ctx context.Context) (map[string]any, error) {
 	return p.Post(ctx, "getScheduledAudioBroadcasts", nil)
 }
