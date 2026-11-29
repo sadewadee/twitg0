@@ -111,9 +111,11 @@ func newSession(userAgent string, loggedOut bool, opts []Option) (*session, erro
 			u, _ := url.Parse(s.proxy)
 			tr.Proxy = http.ProxyURL(u)
 		}
+		// No overall Timeout: it would also cut long-lived streams. Slow
+		// servers are bounded by the header timeout, callers by ctx.
+		tr.ResponseHeaderTimeout = 60 * time.Second
 		s.http = &http.Client{
 			Transport: tr,
-			Timeout:   60 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

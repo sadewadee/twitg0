@@ -2,3 +2,4 @@
 *.out
 cookies.json
 .env
+.claude/
