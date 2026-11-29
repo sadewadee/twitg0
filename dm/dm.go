@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"sort"
@@ -45,7 +46,7 @@ func newMessage(c *twitg0.Client, data map[string]any, senderID, recipientID str
 		client: c, Raw: data,
 		ID:          jsonx.Str(data, "id"),
 		Time:        jsonx.Str(data, "time"),
-		Text:        jsonx.Str(data, "text"),
+		Text:        html.UnescapeString(jsonx.Str(data, "text")), // X escapes &, < and >
 		SenderID:    senderID,
 		RecipientID: recipientID,
 		Attachment:  jsonx.Map(data, "attachment"),
@@ -77,7 +78,7 @@ func (m *Message) AttachmentURL() string {
 func (m *Message) RepliedToID() string { return jsonx.Str(m.ReplyData, "id") }
 
 // RepliedToText is the text of the message this one replies to, or "".
-func (m *Message) RepliedToText() string { return jsonx.Str(m.ReplyData, "text") }
+func (m *Message) RepliedToText() string { return html.UnescapeString(jsonx.Str(m.ReplyData, "text")) }
 
 func (m *Message) String() string { return `<Message id="` + m.ID + `">` }
 

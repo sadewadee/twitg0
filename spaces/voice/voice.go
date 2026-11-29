@@ -11,6 +11,14 @@
 //	defer sess.Close(ctx)
 //	// write Opus frames with track.WriteSample(media.Sample{Data: frame, Duration: 20 * time.Millisecond})
 //
+// ICE gathers IPv4 UDP candidates on every interface except container and
+// VM bridges (DefaultSettingEngine). On a host with many other interfaces,
+// pass a SettingEngine that keeps only the one that reaches the internet:
+//
+//	se := voice.DefaultSettingEngine()
+//	se.SetInterfaceFilter(func(name string) bool { return name == "eth0" })
+//	sess, err := voice.Speak(ctx, sp, space, voice.SpeakOptions{AudioTrack: track, SettingEngine: se})
+//
 // Listening without WebRTC is simpler through the HLS stream:
 // spaces.Spaces.StreamURL.
 package voice
@@ -40,6 +48,8 @@ type SpeakOptions struct {
 	// minute, which kills the media path; pass servers only when a direct
 	// path is not available.
 	ICEServers []webrtc.ICEServer
+	// SettingEngine tunes ICE gathering; nil means DefaultSettingEngine.
+	SettingEngine *webrtc.SettingEngine
 	// SessionUUID reuses a chatman session (after the host approved a
 	// raised hand) instead of joining again.
 	SessionUUID string
@@ -92,7 +102,7 @@ func Speak(ctx context.Context, sp *spaces.Spaces, space *spaces.Space, o SpeakO
 	if track == nil {
 		return nil, core.NewErr(spaces.ErrSpace, "Speak needs AudioTrack or OnAudioTrack")
 	}
-	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers, AsPublisher: true, AudioTrack: track}); err != nil {
+	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers, SettingEngine: o.SettingEngine, AsPublisher: true, AudioTrack: track}); err != nil {
 		sess.Close(context.WithoutCancel(ctx))
 		return nil, err
 	}
@@ -110,6 +120,8 @@ type HostOptions struct {
 	AudioTrack webrtc.TrackLocal
 	// ICEServers default to none, as for Speak.
 	ICEServers []webrtc.ICEServer
+	// SettingEngine tunes ICE gathering; nil means DefaultSettingEngine.
+	SettingEngine *webrtc.SettingEngine
 	// PublishExtra is laid over the publishBroadcast payload.
 	PublishExtra map[string]any
 }
@@ -163,7 +175,7 @@ func Host(ctx context.Context, sp *spaces.Spaces, created *spaces.CreatedSpace, 
 		PeriscopeUserID: pid,
 		RoomID:          broadcastID,
 	})
-	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers, AsPublisher: true, CreateRoom: true, AudioTrack: o.AudioTrack}); err != nil {
+	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers, SettingEngine: o.SettingEngine, AsPublisher: true, CreateRoom: true, AudioTrack: o.AudioTrack}); err != nil {
 		sess.Close(context.WithoutCancel(ctx))
 		return nil, err
 	}
@@ -195,6 +207,8 @@ type ListenOptions struct {
 	OnAudioTrack func(*webrtc.TrackRemote)
 	// ICEServers default to none, as for Speak.
 	ICEServers []webrtc.ICEServer
+	// SettingEngine tunes ICE gathering; nil means DefaultSettingEngine.
+	SettingEngine *webrtc.SettingEngine
 	// Attempts is how often to try; 0 means 3.
 	Attempts int
 }
@@ -249,7 +263,7 @@ func listenOnce(ctx context.Context, sp *spaces.Spaces, space *spaces.Space, o L
 		JanusURL: gw, VidManToken: jwt, StreamName: space.ID, SessionUUID: uuid,
 		PeriscopeUserID: sp.Proxsee.PeriscopeUserID(), RoomID: space.ID, OnAudioTrack: o.OnAudioTrack,
 	})
-	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers}); err != nil {
+	if err := sess.Connect(ctx, ConnectOptions{ICEServers: o.ICEServers, SettingEngine: o.SettingEngine}); err != nil {
 		sess.Close(context.WithoutCancel(ctx))
 		return nil, fmt.Errorf("listen: %w", err)
 	}
