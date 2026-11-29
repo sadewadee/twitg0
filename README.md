@@ -27,6 +27,20 @@ go get github.com/sadewadee/twitg0
 
 Go 1.24+. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
 
+## Command-line tool
+
+Every release ships a `twitg0` binary for Linux, macOS and Windows (amd64 and arm64) on the [releases page](https://github.com/sadewadee/twitg0/releases) — download, unpack, run. With Go installed, `go install github.com/sadewadee/twitg0/cmd/twitg0@latest` works too.
+
+```bash
+twitg0 user golang                              # profile (guest, no account needed)
+twitg0 tweet https://x.com/jack/status/20       # one tweet, by id or URL
+twitg0 timeline -n 5 golang                     # a user's latest tweets
+twitg0 --cookies cookies.json search -n 10 go   # search needs a logged-in session
+twitg0 check                                    # which transport x.com lets through here
+```
+
+`--json` prints what X sent instead of a summary; `--chrome` uses the `impersonate` transport; `--proxy` takes an `http://` or `socks5://` URL.
+
 ## Versioning
 
 Releases follow [semantic versioning](https://semver.org). While the major version is 0 the API is still settling: a minor bump (`v0.2.0`) may change signatures, a patch bump (`v0.1.1`) only fixes. Pin a version with `go get github.com/sadewadee/twitg0@v0.1.0`.
