@@ -161,19 +161,17 @@ func Create(ctx context.Context, c *twitg0.Client, name, description string, isP
 
 // Delete deletes a list.
 func Delete(ctx context.Context, c *twitg0.Client, listID string) error {
-	return core.From(c).Mutate(ctx, api.GQLDeleteList, core.Vars{"listId": listID}, api.CreateListFeatures, "failed to delete the list")
+	return core.From(c).Mutate(ctx, api.GQLDeleteList, core.Vars{"listId": listID}, api.CreateListFeatures)
 }
 
 // EditBanner sets the banner image of a list to an uploaded media.
 func EditBanner(ctx context.Context, c *twitg0.Client, listID, mediaID string) error {
-	return core.From(c).Mutate(ctx, api.GQLEditListBanner, core.Vars{"listId": listID, "mediaId": mediaID}, api.ListFeatures,
-		"failed to edit the list banner")
+	return core.From(c).Mutate(ctx, api.GQLEditListBanner, core.Vars{"listId": listID, "mediaId": mediaID}, api.ListFeatures)
 }
 
 // DeleteBanner removes the custom banner of a list.
 func DeleteBanner(ctx context.Context, c *twitg0.Client, listID string) error {
-	return core.From(c).Mutate(ctx, api.GQLDeleteListBanner, core.Vars{"listId": listID}, api.ListFeatures,
-		"failed to delete the list banner")
+	return core.From(c).Mutate(ctx, api.GQLDeleteListBanner, core.Vars{"listId": listID}, api.ListFeatures)
 }
 
 // EditListOptions selects what Edit changes; zero fields are left as

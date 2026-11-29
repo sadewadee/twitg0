@@ -53,20 +53,16 @@ func TestBookmarkMutations(t *testing.T) {
 		fakex.BlcWantVars(t, call, s.vars)
 	}
 
-	// A refusal arrives with status 200.
+	// "Already bookmarked" arrives with status 200 and an errors array;
+	// like twifork, that is not reported as a failure.
 	fx.On("/CreateBookmark", `{"errors":[{"message":"You have already bookmarked this Tweet","code":405}],"data":{}}`)
-	err := Add(ctx, c, "1", "")
-	var apiErr *twitg0.APIError
-	if !errors.As(err, &apiErr) || !errors.Is(err, twitg0.ErrTwitter) || apiErr.Code != 405 || !strings.Contains(apiErr.Message, "already bookmarked") {
-		t.Fatalf("want ErrTwitter code 405, got %v", err)
+	if err := Add(ctx, c, "1", ""); err != nil {
+		t.Fatalf("a 200 answer must be a success, got %v", err)
 	}
-	fx.On("/CreateBookmark", `{"errors":[{"message":"nope"}],"data":{"tweet_bookmark_put":null}}`)
-	if err = Add(ctx, c, "1", ""); !errors.Is(err, twitg0.ErrTwitter) || !strings.Contains(err.Error(), "nope") {
-		t.Fatalf("want the body error, got %v", err)
-	}
-	fx.On("/CreateBookmark", `{"errors":[{}]}`)
-	if err = Add(ctx, c, "1", ""); err == nil || !strings.Contains(err.Error(), "failed to bookmark the tweet") {
-		t.Fatalf("want the fallback message, got %v", err)
+	// A failed request still is.
+	fx.OnStatus("/CreateBookmark", 403, `{"errors":[{"message":"nope","code":37}]}`)
+	if err := Add(ctx, c, "1", ""); !errors.Is(err, twitg0.ErrForbidden) {
+		t.Fatalf("want ErrForbidden, got %v", err)
 	}
 	// Errors next to usable data are not a failure.
 	fx.On("/CreateBookmark", `{"errors":[{"message":"partial"}],"data":{"tweet_bookmark_put":"Done"}}`)

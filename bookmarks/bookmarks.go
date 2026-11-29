@@ -59,16 +59,15 @@ func (f *BookmarkFolder) Add(ctx context.Context, tweetID string) error {
 // into that bookmark folder instead.
 func Add(ctx context.Context, c *twitg0.Client, tweetID, folderID string) error {
 	if folderID == "" {
-		return core.From(c).Mutate(ctx, api.GQLCreateBookmark, core.Vars{"tweet_id": tweetID}, nil, "failed to bookmark the tweet")
+		return core.From(c).Mutate(ctx, api.GQLCreateBookmark, core.Vars{"tweet_id": tweetID}, nil)
 	}
 	return core.From(c).Mutate(ctx, api.GQLBookmarkToFolder,
-		core.Vars{"tweet_id": tweetID, "bookmark_collection_id": folderID}, nil,
-		"failed to bookmark the tweet to the folder")
+		core.Vars{"tweet_id": tweetID, "bookmark_collection_id": folderID}, nil)
 }
 
 // Delete removes a tweet from the bookmarks.
 func Delete(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return core.From(c).Mutate(ctx, api.GQLDeleteBookmark, core.Vars{"tweet_id": tweetID}, nil, "failed to delete the bookmark")
+	return core.From(c).Mutate(ctx, api.GQLDeleteBookmark, core.Vars{"tweet_id": tweetID}, nil)
 }
 
 // Get retrieves the bookmarks of the authenticated account, or the
@@ -110,7 +109,7 @@ func Get(ctx context.Context, c *twitg0.Client, count int, cursor, folderID stri
 
 // DeleteAll removes every bookmark of the authenticated account.
 func DeleteAll(ctx context.Context, c *twitg0.Client) error {
-	return core.From(c).Mutate(ctx, api.GQLBookmarksAllDelete, core.Vars{}, nil, "failed to delete the bookmarks")
+	return core.From(c).Mutate(ctx, api.GQLBookmarksAllDelete, core.Vars{}, nil)
 }
 
 // GetFolders retrieves the bookmark folders of the authenticated
@@ -150,8 +149,7 @@ func EditFolder(ctx context.Context, c *twitg0.Client, folderID, name string) (*
 
 // DeleteFolder deletes a bookmark folder.
 func DeleteFolder(ctx context.Context, c *twitg0.Client, folderID string) error {
-	return core.From(c).Mutate(ctx, api.GQLDeleteBookmarkFolder, core.Vars{"bookmark_collection_id": folderID}, nil,
-		"failed to delete the bookmark folder")
+	return core.From(c).Mutate(ctx, api.GQLDeleteBookmarkFolder, core.Vars{"bookmark_collection_id": folderID}, nil)
 }
 
 // CreateFolder creates a bookmark folder.
