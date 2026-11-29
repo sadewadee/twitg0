@@ -41,6 +41,26 @@ twitg0 check                                    # which transport x.com lets thr
 
 `--json` prints what X sent instead of a summary; `--chrome` uses the `impersonate` transport; `--proxy` takes an `http://` or `socks5://` URL.
 
+### REST API for other languages
+
+`twitg0 serve` turns the client into a small REST API with an OpenAPI 3 spec, so programs in any language can use it — call it directly or generate a client from the spec.
+
+```bash
+twitg0 serve                                   # guest, on 127.0.0.1:8080
+twitg0 --cookies cookies.json serve --token s3cret --addr :8080
+```
+
+| Route | |
+| --- | --- |
+| `GET /v1/users/{screen_name}` | profile |
+| `GET /v1/users/{screen_name}/tweets` | latest tweets (`count`, `cursor`) |
+| `GET /v1/tweets/{id}` | one tweet |
+| `GET /v1/search/tweets?q=` | search tweets (`product=latest\|top\|media`; needs `--cookies`) |
+| `GET /v1/search/users?q=` | search accounts (needs `--cookies`) |
+| `GET /docs`, `GET /openapi.yaml` | Swagger UI and the spec |
+
+Add `raw=true` to get the payload X sent alongside the summary. Errors are JSON (`{"error": {"code": "not_found", ...}}`) with matching status codes; a rate limit answers 429 with `Retry-After`. The server binds to localhost by default; it uses your X account, so set `--token` (or `TWITG0_TOKEN`) before exposing it. An expired guest token is renewed on its own.
+
 ## Versioning
 
 Releases follow [semantic versioning](https://semver.org). While the major version is 0 the API is still settling: a minor bump (`v0.2.0`) may change signatures, a patch bump (`v0.1.1`) only fixes. Pin a version with `go get github.com/sadewadee/twitg0@v0.1.0`.
