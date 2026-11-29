@@ -307,8 +307,9 @@ func newChatMessage(raw map[string]any) *ChatMessage {
 	return msg
 }
 
-// SpaceChat is the chat access of a Space, as resolved by Spaces.Chat.
-// History works for live Spaces and for recorded replays.
+// SpaceChat is the chat of a Space, as connected by Spaces.Chat. History
+// works for live Spaces and for recorded replays; Listen and Send use the
+// live WebSocket that a live Space offers. Close it when done.
 type SpaceChat struct {
 	ChatToken   string
 	Endpoint    string // base URL of the chat service holding the room
@@ -321,6 +322,10 @@ type SpaceChat struct {
 	Raw map[string]any `json:"-"`
 
 	proxsee *ProxseeAPI
+
+	mu    sync.Mutex
+	ws    chatConn // the live-chat WebSocket, see Connect
+	wsErr error    // why it could not be opened
 }
 
 // History reads a page of chat messages; limit <= 0 asks for 1000. The
@@ -401,6 +406,8 @@ type Spaces struct {
 	chatmanSpace string
 	// retryDelay is the base back-off of EndSpace.
 	retryDelay time.Duration
+	// chats are the chats Chat opened, for Close.
+	chats []*SpaceChat
 }
 
 // New returns the entry point for X Spaces. The value is cached on the
@@ -990,28 +997,36 @@ func (s *Spaces) GetCallStatus(ctx context.Context, spaceID string) (map[string]
 
 // --- chat ---
 
-// Chat resolves the chat access of a Space, live or replay, for reading its
-// history.
+// Chat connects to the chat of a Space, live or replay: it resolves the
+// chat token and calls SpaceChat.Connect. Close the chat when done; Close
+// on the Spaces value closes every chat it opened.
 func (s *Spaces) Chat(ctx context.Context, space *Space) (*SpaceChat, error) {
 	token, err := s.chatToken(ctx, space)
 	if err != nil {
 		return nil, err
 	}
-	// accessChat, as the web client does: accessChatPublic only ever
-	// grants read-only access.
-	data, err := s.Proxsee.AccessChat(ctx, token)
-	if err != nil {
+	ch := &SpaceChat{ChatToken: token, proxsee: s.Proxsee}
+	if err := ch.Connect(ctx); err != nil {
 		return nil, err
 	}
-	return &SpaceChat{
-		ChatToken:   token,
-		Endpoint:    jsonx.Str(data, "endpoint"),
-		RoomID:      jsonx.Str(data, "room_id"),
-		AccessToken: jsonx.Str(data, "access_token"),
-		ReadOnly:    jsonx.Bool(data, "read_only"),
-		Raw:         data,
-		proxsee:     s.Proxsee,
-	}, nil
+	s.mu.Lock()
+	s.chats = append(s.chats, ch)
+	s.mu.Unlock()
+	return ch, nil
+}
+
+// Close closes the live-chat WebSockets of the chats Chat opened. The
+// Spaces value stays usable.
+func (s *Spaces) Close() error {
+	s.mu.Lock()
+	chats := s.chats
+	s.chats = nil
+	s.mu.Unlock()
+	var errs []error
+	for _, ch := range chats {
+		errs = append(errs, ch.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // LiveChatOptions are the optional parameters of Spaces.StreamLiveChat.
