@@ -56,15 +56,6 @@ type CreateTweetOptions struct {
 	EditTweetID string
 }
 
-// tweetWriteMutation sends a GraphQL mutation whose response carries nothing
-// the caller needs. Any 200 answer is a success, as it is in twifork: X also
-// answers 200 with an `errors` array ("already liked", "already retweeted")
-// when the mutation changed nothing, and that is not reported as an error.
-func tweetWriteMutation(ctx context.Context, c *twitg0.Client, endpoint string, variables core.Vars) error {
-	_, _, err := core.From(c).GQLPost(ctx, endpoint, variables, nil, nil)
-	return err
-}
-
 // Create posts a tweet. It fails with ErrDuplicateTweet when X rejects
 // the text as a duplicate and with ErrCouldNotTweet for any other refusal.
 //
@@ -163,7 +154,7 @@ func CreateScheduled(ctx context.Context, c *twitg0.Client, at time.Time, text s
 
 // Delete deletes one of the account's own tweets.
 func Delete(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLDeleteTweet, core.Vars{"tweet_id": tweetID, "dark_request": false})
+	return core.From(c).Mutate(ctx, api.GQLDeleteTweet, core.Vars{"tweet_id": tweetID, "dark_request": false}, nil)
 }
 
 // GetScheduled lists the tweets waiting to be posted.
@@ -183,17 +174,17 @@ func GetScheduled(ctx context.Context, c *twitg0.Client) ([]*ScheduledTweet, err
 
 // DeleteScheduled cancels a scheduled tweet.
 func DeleteScheduled(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLDeleteScheduledTweet, core.Vars{"scheduled_tweet_id": tweetID})
+	return core.From(c).Mutate(ctx, api.GQLDeleteScheduledTweet, core.Vars{"scheduled_tweet_id": tweetID}, nil)
 }
 
 // Favorite likes a tweet.
 func Favorite(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLFavoriteTweet, core.Vars{"tweet_id": tweetID})
+	return core.From(c).Mutate(ctx, api.GQLFavoriteTweet, core.Vars{"tweet_id": tweetID}, nil)
 }
 
 // Unfavorite removes the like from a tweet.
 func Unfavorite(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLUnfavoriteTweet, core.Vars{"tweet_id": tweetID})
+	return core.From(c).Mutate(ctx, api.GQLUnfavoriteTweet, core.Vars{"tweet_id": tweetID}, nil)
 }
 
 // Retweet retweets a tweet. Passing a retweet's own id works, but X resolves
@@ -201,7 +192,7 @@ func Unfavorite(ctx context.Context, c *twitg0.Client, tweetID string) error {
 // retweet of that original. Undo it with the id of the original tweet - see
 // DeleteRetweet.
 func Retweet(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLCreateRetweet, core.Vars{"tweet_id": tweetID, "dark_request": false})
+	return core.From(c).Mutate(ctx, api.GQLCreateRetweet, core.Vars{"tweet_id": tweetID, "dark_request": false}, nil)
 }
 
 // DeleteRetweet undoes a retweet. tweetID is the id of the original tweet -
@@ -214,7 +205,7 @@ func Retweet(ctx context.Context, c *twitg0.Client, tweetID string) error {
 // silently does nothing. Use Tweet.RetweetedTweet.ID for a retweet, and
 // re-read the timeline to be sure it is gone.
 func DeleteRetweet(ctx context.Context, c *twitg0.Client, tweetID string) error {
-	return tweetWriteMutation(ctx, c, api.GQLDeleteRetweet, core.Vars{"source_tweet_id": tweetID, "dark_request": false})
+	return core.From(c).Mutate(ctx, api.GQLDeleteRetweet, core.Vars{"source_tweet_id": tweetID, "dark_request": false}, nil)
 }
 
 // tweetWritePin posts to one of the legacy pin endpoints. They take the

@@ -288,9 +288,7 @@ func GetSimilar(ctx context.Context, c *twitg0.Client, tweetID string) ([]*Tweet
 // tweetEngagements lists the users behind one kind of engagement with a
 // tweet; endpoint picks which (retweeters, favoriters).
 func tweetEngagements(ctx context.Context, c *twitg0.Client, endpoint, tweetID string, count int, cursor string) (*twitg0.Result[*users.User], error) {
-	if count <= 0 {
-		count = 40
-	}
+	count = core.CountOr(count, 40)
 	v := core.Vars{"tweetId": tweetID, "count": count, "includePromotedContent": true}
 	if cursor != "" {
 		v["cursor"] = cursor

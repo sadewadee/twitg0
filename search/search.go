@@ -37,9 +37,7 @@ func capitalize(s string) string {
 // and use Result.Next for the following ones.
 func Tweets(ctx context.Context, c *twitg0.Client, query string, product Product, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
 	product = Product(capitalize(string(product)))
-	if count <= 0 {
-		count = defaultCount
-	}
+	count = core.CountOr(count, defaultCount)
 	resp, err := core.From(c).SearchTimeline(ctx, query, string(product), count, cursor)
 	if err != nil {
 		return nil, err
@@ -107,9 +105,7 @@ func userResult(entry any) map[string]any {
 // Users searches accounts. A count of 0 asks for 20; pass "" as cursor for
 // the first page and use Result.Next for the following ones.
 func Users(ctx context.Context, c *twitg0.Client, query string, count int, cursor string) (*twitg0.Result[*users.User], error) {
-	if count <= 0 {
-		count = defaultCount
-	}
+	count = core.CountOr(count, defaultCount)
 	resp, err := core.From(c).SearchTimeline(ctx, query, "People", count, cursor)
 	if err != nil {
 		return nil, err

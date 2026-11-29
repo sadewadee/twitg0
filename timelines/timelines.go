@@ -102,9 +102,7 @@ func GetUserTweets(ctx context.Context, c *twitg0.Client, userID string, tweetTy
 	if !ok {
 		return nil, fmt.Errorf("twitg0: invalid tweet type %q; expected one of Tweets, Replies, Media, Likes", tweetType)
 	}
-	if count <= 0 {
-		count = 40
-	}
+	count = core.CountOr(count, 40)
 	v := core.Vars{
 		"userId":                                 userID,
 		"count":                                  count,
@@ -260,9 +258,7 @@ func GetUserTweets(ctx context.Context, c *twitg0.Client, userID string, tweetTy
 // entry X sent without a readable tweet (a tombstone, a withheld tweet) is
 // nil, so check before use.
 func GetUserHighlights(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	if count <= 0 {
-		count = 20
-	}
+	count = core.CountOr(count, 20)
 	v := core.Vars{
 		"userId":                 userID,
 		"count":                  count,
@@ -303,9 +299,7 @@ func GetUserHighlights(ctx context.Context, c *twitg0.Client, userID string, cou
 // inside conversation modules are returned as well, each tagged with the
 // module's ConversationIDs; without it only stand-alone tweet entries are.
 func homeTimeline(ctx context.Context, c *twitg0.Client, endpoint string, expandModules bool, seenTweetIDs []string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
-	if count <= 0 {
-		count = 20
-	}
+	count = core.CountOr(count, 20)
 	if seenTweetIDs == nil {
 		seenTweetIDs = []string{} // X wants a list, not null
 	}
