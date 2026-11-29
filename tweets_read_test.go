@@ -275,7 +275,7 @@ func TestTweetReadFromNode(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		got := ""
-		if tw := tweetReadFromNode(nil, node); tw != nil {
+		if tw := tweetFromData(nil, node); tw != nil {
 			got = tw.ID
 		}
 		if got != tc.want {

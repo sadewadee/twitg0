@@ -10,37 +10,6 @@ import (
 
 var errTweetReadDetached = errors.New("twitg0: this object is not attached to a client")
 
-// tweetReadResultPaths are the places a tweet result sits in, relative to a
-// timeline entry, a module item, an itemContent or a bare wrapper.
-var tweetReadResultPaths = [][]any{
-	{"content", "itemContent", "tweet_results"},
-	{"item", "itemContent", "tweet_results"},
-	{"itemContent", "tweet_results"},
-	{"tweet_results"},
-}
-
-// tweetReadFromNode builds the tweet carried by a timeline entry, a module
-// item or an itemContent; for a module entry that is the tweet of its first
-// item that has one. It returns nil when there is no complete tweet.
-//
-// The known paths are tried before the generic search tweetFromData does: a
-// promoted tweet also carries promotedMetadata.advertiser_results.result,
-// and that key sorts before tweet_results, so the search alone would land on
-// the advertiser and drop the tweet.
-func tweetReadFromNode(c *Client, node any) *Tweet {
-	for _, path := range tweetReadResultPaths {
-		if wrapper := getMap(node, path...); has(wrapper, "result") {
-			return tweetFromData(c, wrapper)
-		}
-	}
-	for _, it := range getSlice(node, "content", "items") {
-		if wrapper := getMap(it, "item", "itemContent", "tweet_results"); has(wrapper, "result") {
-			return tweetFromData(c, wrapper)
-		}
-	}
-	return tweetFromData(c, node)
-}
-
 // tweetReadDisplayType is the tweetDisplayType of an entry: its own, or for
 // a conversation module that of the first item carrying one.
 func tweetReadDisplayType(entry any) string {
@@ -98,7 +67,7 @@ func (c *Client) getMoreReplies(ctx context.Context, tweetID, cursor string) (*R
 		if strings.HasPrefix(id, "cursor") || strings.HasPrefix(id, "label") {
 			continue
 		}
-		if t := tweetReadFromNode(c, entry); t != nil {
+		if t := tweetFromData(c, entry); t != nil {
 			tweets = append(tweets, t)
 		}
 	}
@@ -120,7 +89,7 @@ func (c *Client) showMoreReplies(ctx context.Context, tweetID, cursor string) (*
 		if !strings.Contains(getStr(item, "entryId"), "tweet") {
 			continue
 		}
-		if t := tweetReadFromNode(c, item); t != nil {
+		if t := tweetFromData(c, item); t != nil {
 			tweets = append(tweets, t)
 		}
 	}
@@ -154,7 +123,7 @@ func (c *Client) GetTweetByID(ctx context.Context, tweetID, cursor string) (*Twe
 		if strings.HasPrefix(id, "cursor") {
 			continue
 		}
-		t := tweetReadFromNode(c, entry)
+		t := tweetFromData(c, entry)
 		if t == nil {
 			continue
 		}
@@ -178,7 +147,7 @@ func (c *Client) GetTweetByID(ctx context.Context, tweetID, cursor string) (*Twe
 					continue
 				}
 				if strings.Contains(itemID, "tweet") {
-					r := tweetReadFromNode(c, items[i])
+					r := tweetFromData(c, items[i])
 					if r == nil {
 						continue
 					}
@@ -300,7 +269,7 @@ func (c *Client) GetSimilarTweets(ctx context.Context, tweetID string) ([]*Tweet
 		if !strings.HasPrefix(getStr(item, "entryId"), "tweet") {
 			continue
 		}
-		if t := tweetReadFromNode(c, item); t != nil {
+		if t := tweetFromData(c, item); t != nil {
 			tweets = append(tweets, t)
 		}
 	}

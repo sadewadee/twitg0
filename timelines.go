@@ -59,7 +59,7 @@ func timelineCursor(entries []any, kind string) string {
 func timelineTweets(c *Client, nodes []any) []*Tweet {
 	var out []*Tweet
 	for _, n := range nodes {
-		if t := tweetReadFromNode(c, n); t != nil {
+		if t := tweetFromData(c, n); t != nil {
 			out = append(out, t)
 		}
 	}
@@ -160,7 +160,7 @@ func (c *Client) GetUserTweets(ctx context.Context, userID string, tweetType Twe
 			if getStr(instructions, i, "type") != "TimelinePinEntry" {
 				continue
 			}
-			if t := tweetReadFromNode(c, getMap(instructions, i, "entry", "content", "itemContent")); t != nil {
+			if t := tweetFromData(c, getMap(instructions, i, "entry", "content", "itemContent")); t != nil {
 				pinned[t.ID] = true
 				tweets = append(tweets, t)
 			}
@@ -217,7 +217,7 @@ func (c *Client) GetUserTweets(ctx context.Context, userID string, tweetType Twe
 			}
 		}
 
-		t := tweetReadFromNode(c, node)
+		t := tweetFromData(c, node)
 		if t == nil {
 			continue
 		}
@@ -266,7 +266,7 @@ func (c *Client) GetUserHighlightsTweets(ctx context.Context, userID string, cou
 	var tweets []*Tweet
 	for _, entry := range entries {
 		if strings.HasPrefix(getStr(entry, "entryId"), "tweet") {
-			if t := tweetReadFromNode(c, entry); t != nil {
+			if t := tweetFromData(c, entry); t != nil {
 				tweets = append(tweets, t)
 			}
 		}
@@ -311,7 +311,7 @@ func (c *Client) homeTimeline(ctx context.Context, endpoint string, expandModule
 				if !has(sub, "item", "itemContent") {
 					continue
 				}
-				if t := tweetReadFromNode(c, sub); t != nil {
+				if t := tweetFromData(c, sub); t != nil {
 					t.ConversationIDs = convIDs
 					tweets = append(tweets, t)
 				}
@@ -321,7 +321,7 @@ func (c *Client) homeTimeline(ctx context.Context, endpoint string, expandModule
 		if !has(content, "itemContent") {
 			continue
 		}
-		if t := tweetReadFromNode(c, item); t != nil {
+		if t := tweetFromData(c, item); t != nil {
 			tweets = append(tweets, t)
 		}
 	}

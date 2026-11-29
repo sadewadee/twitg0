@@ -109,3 +109,13 @@ func (g *GuestClient) GetTweetByID(ctx context.Context, tweetID string) (*Tweet,
 	}
 	return t, nil
 }
+
+// GetUserTweets fetches a user's tweets. Guests only see the Tweets tab.
+func (g *GuestClient) GetUserTweets(ctx context.Context, userID string, count int, cursor string) (*Result[*Tweet], error) {
+	return g.c.GetUserTweets(ctx, userID, TweetTypeTweets, count, cursor)
+}
+
+// GetUserHighlightsTweets fetches the tweets a user highlighted.
+func (g *GuestClient) GetUserHighlightsTweets(ctx context.Context, userID string, count int, cursor string) (*Result[*Tweet], error) {
+	return g.c.GetUserHighlightsTweets(ctx, userID, count, cursor)
+}

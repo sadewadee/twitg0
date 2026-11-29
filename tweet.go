@@ -205,15 +205,42 @@ func newTweet(c *Client, data map[string]any, user *User) *Tweet {
 	return t
 }
 
-// tweetFromData finds the tweet result inside a timeline entry / item /
-// wrapper and builds it. It returns nil for tombstones, promoted modules
-// and anything else that is not a complete tweet.
+// tweetResultPaths are the places a tweet result sits in, relative to a
+// timeline entry, a module item, an itemContent or a bare wrapper.
+var tweetResultPaths = [][]any{
+	{"content", "itemContent", "tweet_results", "result"},
+	{"item", "itemContent", "tweet_results", "result"},
+	{"itemContent", "tweet_results", "result"},
+	{"tweet_results", "result"},
+	{"result"},
+}
+
+// tweetFromData builds the tweet carried by a timeline entry, a module item,
+// an itemContent or a result wrapper; for a module entry that is the tweet
+// of its first item that has one. It returns nil for tombstones and
+// anything else that is not a complete tweet.
+//
+// The known paths are tried before a generic search: Go maps lose JSON key
+// order, and a promoted tweet also carries
+// promotedMetadata.advertiser_results.result, which a sorted-key search
+// reaches before tweet_results - landing on the advertiser and dropping the
+// tweet.
 func tweetFromData(c *Client, data any) *Tweet {
-	td := findFirstMap(data, "result")
-	if td == nil {
-		return nil
+	for _, path := range tweetResultPaths {
+		if r := getMap(data, path...); r != nil {
+			return tweetFromResult(c, r)
+		}
 	}
-	if getStr(td, "__typename") == "TweetTombstone" {
+	for _, it := range getSlice(data, "content", "items") {
+		if r := getMap(it, "item", "itemContent", "tweet_results", "result"); r != nil {
+			return tweetFromResult(c, r)
+		}
+	}
+	return tweetFromResult(c, findFirstMap(data, "result"))
+}
+
+func tweetFromResult(c *Client, td map[string]any) *Tweet {
+	if td == nil || getStr(td, "__typename") == "TweetTombstone" {
 		return nil
 	}
 	// TweetWithVisibilityResults nests the real tweet one level down.
