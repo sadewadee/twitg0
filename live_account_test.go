@@ -179,4 +179,3 @@ func checkTweets(t *testing.T, page *twitg0.Result[*tweets.Tweet]) {
 		}
 	}
 }
-
