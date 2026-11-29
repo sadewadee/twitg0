@@ -243,7 +243,7 @@ MAP = {
     },
     'list.py:List': {'created_at_datetime': 'lists.List.CreatedAtTime'},
     'community.py:CommunityMember': {'profile_image_url_https': 'communities.CommunityMember.ProfileImageURL'},
-    'trend.py:Location': {'placeType': 'trends.Location.PlaceTypeCode'},
+    'trend.py:Location': {'placeType': 'trends.Location.PlaceType'},
     'client/client.py:Client': {
         'language': 'twitg0.WithLanguage', 'spaces': 'spaces.New', 'login': 'login.Login',
         'unlock': 'twitg0.Client.Unlock', 'captcha_solver': 'captcha.Use',
