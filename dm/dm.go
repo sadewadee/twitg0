@@ -18,16 +18,23 @@ import (
 	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
-// Message is a direct message, in a one-to-one conversation or in a group.
+// SendOptions are the optional parts of a direct message. A nil pointer
+// sends a plain text message.
+type SendOptions struct {
+	// MediaID attaches an uploaded media (see media.Upload).
+	MediaID string
+	// ReplyTo is the id of the message being answered.
+	ReplyTo string
+}
+
+// Message is a direct message in a one-to-one conversation. Messages sent to
+// a group are GroupMessage values.
 type Message struct {
 	ID          string
 	Time        string // unix time in milliseconds, as X sends it; see SentAt
 	Text        string
 	SenderID    string
-	RecipientID string // "" for a group message
-	// GroupID is the conversation id of the group the message was sent to,
-	// "" for a one-to-one message.
-	GroupID string
+	RecipientID string // "" when X did not say, and for a group message
 	// Attachment is the attachment object keyed by kind (photo, video,
 	// animated_gif, card, tweet), nil when there is none.
 	Attachment map[string]any
@@ -37,6 +44,11 @@ type Message struct {
 
 	// Raw is the message_data payload the message was built from.
 	Raw map[string]any `json:"-"`
+
+	// groupID is set on the Message inside a GroupMessage, so that a group
+	// message handed out as a plain Message (Conversation.GetHistory) still
+	// replies and reacts in its group.
+	groupID string
 
 	client *twitg0.Client
 }
@@ -84,6 +96,9 @@ func (m *Message) String() string { return `<Message id="` + m.ID + `">` }
 
 // DownloadAttachment downloads the media attached to the message.
 //
+// The HTTP status is not looked at: when X refuses the
+// download, what comes back is the body of that refusal.
+//
 // The attachment URL points at ton.twitter.com, which is not a public CDN:
 // without the session cookies it answers 302 and no bytes, and without the
 // bearer headers the redirect target answers 404. So the request carries
@@ -101,9 +116,6 @@ func (m *Message) DownloadAttachment(ctx context.Context) ([]byte, error) {
 	resp, err := core.From(m.client).Send(ctx, http.MethodGet, u, h, nil, true)
 	if err != nil {
 		return nil, err
-	}
-	if resp.StatusCode >= 400 {
-		return nil, &twitg0.APIError{Kind: core.StatusKind(resp.StatusCode), StatusCode: resp.StatusCode, Message: "attachment unavailable at " + u, Header: resp.Header}
 	}
 	return resp.Body, nil
 }
@@ -125,8 +137,8 @@ func (m *Message) partnerID(ctx context.Context) (partner, me string, err error)
 
 // conversationID is the id reactions address the message's conversation by.
 func (m *Message) conversationID(ctx context.Context) (string, error) {
-	if m.GroupID != "" {
-		return m.GroupID, nil
+	if m.groupID != "" {
+		return m.groupID, nil
 	}
 	partner, me, err := m.partnerID(ctx)
 	if err != nil {
@@ -136,16 +148,21 @@ func (m *Message) conversationID(ctx context.Context) (string, error) {
 }
 
 // Reply answers the message in its conversation. mediaID is optional, see
-// Send.
+// SendOptions.
 func (m *Message) Reply(ctx context.Context, text, mediaID string) (*Message, error) {
-	if m.GroupID != "" {
-		return SendToGroup(ctx, m.client, m.GroupID, text, mediaID, m.ID)
+	opts := &SendOptions{MediaID: mediaID, ReplyTo: m.ID}
+	if m.groupID != "" {
+		sent, err := SendToGroup(ctx, m.client, m.groupID, text, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &sent.Message, nil
 	}
 	partner, _, err := m.partnerID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return Send(ctx, m.client, partner, text, mediaID, m.ID)
+	return Send(ctx, m.client, partner, text, opts)
 }
 
 // AddReaction reacts to the message with an emoji.
@@ -235,13 +252,25 @@ func (cv *Conversation) String() string { return `<Conversation id="` + cv.ID + 
 
 // GetHistory fetches the messages of the conversation; maxID, when not "",
 // asks for messages older than that id.
+//
+// A group conversation holds GroupMessages, which are Messages too. Here every item is a *Message; the ones of a group
+// still reply and react in the group. GetGroupHistory with the id returns
+// the GroupMessage values themselves.
 func (cv *Conversation) GetHistory(ctx context.Context, maxID string) (*twitg0.Result[*Message], error) {
 	// GetHistory takes the partner's user id and assembles the
 	// conversation id itself, so it must not be handed ID; route by type.
-	if cv.IsGroup {
-		return GetGroupHistory(ctx, cv.client, cv.ID, maxID)
+	if !cv.IsGroup {
+		return GetHistory(ctx, cv.client, cv.PartnerID, maxID)
 	}
-	return GetHistory(ctx, cv.client, cv.PartnerID, maxID)
+	data, last, err := dmMessages(ctx, cv.client, cv.ID, maxID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]*Message, len(data))
+	for i, d := range data {
+		messages[i] = &newGroupMessage(cv.client, d, jsonx.Str(d, "sender_id"), cv.ID).Message
+	}
+	return dmPage(messages, last, cv.GetHistory), nil
 }
 
 // Delete removes the conversation from the inbox, see DeleteConversation.
@@ -267,12 +296,15 @@ func dmNew(ctx context.Context, c *twitg0.Client, text, mediaID string, extra co
 
 // dmSend sends a message into an existing conversation and returns the
 // message_data of the message X created.
-func dmSend(ctx context.Context, c *twitg0.Client, conversationID, text, mediaID, replyTo string) (map[string]any, error) {
-	extra := core.Vars{"conversation_id": conversationID, "recipient_ids": false}
-	if replyTo != "" {
-		extra["reply_to_dm_id"] = replyTo
+func dmSend(ctx context.Context, c *twitg0.Client, conversationID, text string, opts *SendOptions) (map[string]any, error) {
+	if opts == nil {
+		opts = &SendOptions{}
 	}
-	resp, err := dmNew(ctx, c, text, mediaID, extra)
+	extra := core.Vars{"conversation_id": conversationID, "recipient_ids": false}
+	if opts.ReplyTo != "" {
+		extra["reply_to_dm_id"] = opts.ReplyTo
+	}
+	resp, err := dmNew(ctx, c, text, opts.MediaID, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -299,40 +331,40 @@ func dmConversation(ctx context.Context, c *twitg0.Client, conversationID, maxID
 	return resp, err
 }
 
-// dmHistory reads the messages of a conversation page. The page is paged by
-// max_id, which is the id of its oldest message.
-func dmHistory(ctx context.Context, c *twitg0.Client, conversationID, groupID, maxID string, fetch core.PageFunc[*Message]) (*twitg0.Result[*Message], error) {
+// dmMessages reads the message_data of every message on one page of a
+// conversation, and the id of the last (oldest) one: the max_id the next
+// page is asked for by.
+func dmMessages(ctx context.Context, c *twitg0.Client, conversationID, maxID string) (data []map[string]any, last string, err error) {
 	resp, err := dmConversation(ctx, c, conversationID, maxID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var messages []*Message
 	for _, e := range jsonx.Slice(resp, "conversation_timeline", "entries") {
 		// A conversation timeline also carries non-message entries such as
 		// trust_conversation, which have no `message` key at all.
-		data := jsonx.Map(e, "message", "message_data")
-		if data == nil {
-			continue
+		if d := jsonx.Map(e, "message", "message_data"); d != nil {
+			data = append(data, d)
+			last = jsonx.Str(d, "id")
 		}
-		m := newMessage(c, data, jsonx.Str(data, "sender_id"), jsonx.Str(data, "recipient_id"))
-		m.GroupID = groupID
-		messages = append(messages, m)
 	}
-	if len(messages) == 0 {
-		return core.EmptyResult[*Message](), nil
-	}
-	return core.NewResult(messages, 0, messages[len(messages)-1].ID, "", fetch), nil
+	return data, last, nil
 }
 
-// Send sends a direct message to a user. mediaID (from the media upload)
-// and replyTo (the id of the message being answered) are optional: pass ""
-// for none.
-func Send(ctx context.Context, c *twitg0.Client, userID, text, mediaID, replyTo string) (*Message, error) {
+// dmPage wraps one page of messages; an empty page ends the walk.
+func dmPage[T any](messages []T, last string, fetch core.PageFunc[T]) *twitg0.Result[T] {
+	if len(messages) == 0 {
+		return core.EmptyResult[T]()
+	}
+	return core.NewResult(messages, 0, last, "", fetch)
+}
+
+// Send sends a direct message to a user. opts may be nil.
+func Send(ctx context.Context, c *twitg0.Client, userID, text string, opts *SendOptions) (*Message, error) {
 	me, err := c.UserID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	data, err := dmSend(ctx, c, userID+"-"+me, text, mediaID, replyTo)
+	data, err := dmSend(ctx, c, userID+"-"+me, text, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -345,20 +377,20 @@ func Send(ctx context.Context, c *twitg0.Client, userID, text, mediaID, replyTo 
 }
 
 func dmReaction(ctx context.Context, c *twitg0.Client, endpoint, messageID, conversationID, emoji string) error {
-	resp, _, err := core.From(c).GQLPost(ctx, endpoint, core.Vars{
+	return core.From(c).Mutate(ctx, endpoint, core.Vars{
 		"messageId":      messageID,
 		"conversationId": conversationID,
 		"reactionTypes":  []string{"Emoji"},
 		"emojiReactions": []string{emoji},
-	}, nil, nil)
-	if err != nil {
-		return err
-	}
-	return core.FatalBodyError(resp, "", "")
+	}, nil)
 }
 
 // AddReaction adds an emoji reaction to a message. conversationID
 // is the group id, or "partnerID-yourID" for a one-to-one conversation.
+//
+// Like the other DM mutations it succeeds on any 2xx answer, also one whose
+// body carries `errors` (reacting twice, for instance): that response is
+// handed back unread.
 func AddReaction(ctx context.Context, c *twitg0.Client, messageID, conversationID, emoji string) error {
 	return dmReaction(ctx, c, api.GQLUserDmReactionMutationAddMutation, messageID, conversationID, emoji)
 }
@@ -372,11 +404,7 @@ func RemoveReaction(ctx context.Context, c *twitg0.Client, messageID, conversati
 
 // Delete deletes a direct message.
 func Delete(ctx context.Context, c *twitg0.Client, messageID string) error {
-	resp, _, err := core.From(c).GQLPost(ctx, api.GQLDmMessageDeleteMutation, core.Vars{"messageId": messageID}, nil, nil)
-	if err != nil {
-		return err
-	}
-	return core.FatalBodyError(resp, "", "")
+	return core.From(c).Mutate(ctx, api.GQLDmMessageDeleteMutation, core.Vars{"messageId": messageID}, nil)
 }
 
 // GetHistory fetches the messages exchanged with a user, newest first.
@@ -387,9 +415,17 @@ func GetHistory(ctx context.Context, c *twitg0.Client, userID, maxID string) (*t
 	if err != nil {
 		return nil, err
 	}
-	return dmHistory(ctx, c, userID+"-"+me, "", maxID, func(ctx context.Context, cur string) (*twitg0.Result[*Message], error) {
+	data, last, err := dmMessages(ctx, c, userID+"-"+me, maxID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]*Message, len(data))
+	for i, d := range data {
+		messages[i] = newMessage(c, d, jsonx.Str(d, "sender_id"), jsonx.Str(d, "recipient_id"))
+	}
+	return dmPage(messages, last, func(ctx context.Context, cur string) (*twitg0.Result[*Message], error) {
 		return GetHistory(ctx, c, userID, cur)
-	})
+	}), nil
 }
 
 // dmRecency is the value X orders the inbox by. Ordering by

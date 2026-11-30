@@ -113,7 +113,9 @@ type Community struct {
 	Description string
 	MemberCount int
 	IsNSFW      bool
-	// MembersFacepile holds the profile image URLs of a few members.
+	// MembersFacepile holds the profile image URLs of a few members, one
+	// entry per member X lists: "" stands for a member without a picture
+	// (null in the payload), so positions line up with it.
 	MembersFacepile []string
 	Banner          map[string]any // media info of the banner
 	IsMember        bool           // the viewer is a member
@@ -133,10 +135,10 @@ type Community struct {
 }
 
 // newCommunity builds a Community, or returns nil when X did not resolve it:
-// an unknown id is answered with an empty result.
+// an unknown id is answered with an empty result. The id is read from
+// rest_id only; see communityAdoptIDStr for the payloads that lack it.
 func newCommunity(c *twitg0.Client, data map[string]any) *Community {
-	// Mutations and tweets embed the community with id_str only.
-	id := jsonx.FirstNonEmpty(jsonx.Str(data, "rest_id"), jsonx.Str(data, "id_str"))
+	id := jsonx.Str(data, "rest_id")
 	if id == "" {
 		return nil
 	}
@@ -158,12 +160,9 @@ func newCommunity(c *twitg0.Client, data map[string]any) *Community {
 	}
 	faces := jsonx.Slice(data, "members_facepile_results")
 	for i := range faces {
-		url := jsonx.FirstNonEmpty(
+		cm.MembersFacepile = append(cm.MembersFacepile, jsonx.FirstNonEmpty(
 			jsonx.Str(faces, i, "result", "avatar", "image_url"),
-			jsonx.Str(faces, i, "result", "legacy", "profile_image_url_https"))
-		if url != "" {
-			cm.MembersFacepile = append(cm.MembersFacepile, url)
-		}
+			jsonx.Str(faces, i, "result", "legacy", "profile_image_url_https")))
 	}
 	if creator := jsonx.Map(data, "creator_results", "result"); creator != nil {
 		cm.Creator = newCommunityCreator(c, creator)
@@ -200,7 +199,7 @@ func newCommunityCreator(c *twitg0.Client, data map[string]any) *CommunityCreato
 
 func (cm *Community) String() string { return `<Community id="` + cm.ID + `">` }
 
-// GetTweets retrieves tweets of the community.
+// GetTweets retrieves tweets of the community; a count of 0 asks for 40.
 func (cm *Community) GetTweets(ctx context.Context, tweetType CommunityTweetType, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
 	return GetTweets(ctx, cm.client, cm.ID, tweetType, count, cursor)
 }
@@ -221,17 +220,19 @@ func (cm *Community) RequestToJoin(ctx context.Context, answer string) (*Communi
 	return RequestToJoin(ctx, cm.client, cm.ID, answer)
 }
 
-// GetMembers retrieves the members of the community.
+// GetMembers retrieves the members of the community; a count of 0 asks for
+// 20.
 func (cm *Community) GetMembers(ctx context.Context, count int, cursor string) (*twitg0.Result[*CommunityMember], error) {
 	return GetMembers(ctx, cm.client, cm.ID, count, cursor)
 }
 
-// GetModerators retrieves the moderators of the community.
+// GetModerators retrieves the moderators of the community; a count of 0 asks
+// for 20.
 func (cm *Community) GetModerators(ctx context.Context, count int, cursor string) (*twitg0.Result[*CommunityMember], error) {
 	return GetModerators(ctx, cm.client, cm.ID, count, cursor)
 }
 
-// SearchTweet searches tweets in the community.
+// SearchTweet searches tweets in the community; a count of 0 asks for 20.
 func (cm *Community) SearchTweet(ctx context.Context, query string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
 	return SearchTweets(ctx, cm.client, cm.ID, query, count, cursor)
 }
@@ -246,30 +247,44 @@ func (cm *Community) Update(ctx context.Context) error {
 	return nil
 }
 
-// FromTweet is the community t was posted in, when X shipped it with the
-// tweet (the community timelines do); nil otherwise. c is the client later
-// calls on the community go through.
+// FromTweet is the community t was posted in.
+// GetTimeline is the call that fills it in; on tweets from any other call it
+// is nil. c is the client later calls on the community go through.
 func FromTweet(c *twitg0.Client, t *tweets.Tweet) *Community {
 	if t == nil {
 		return nil
 	}
+	// The embedded community has no rest_id of its own: GetTimeline writes
+	// it (communityAdoptIDStr), which is what tells its tweets apart here.
 	return newCommunity(c, jsonx.Map(t.Raw, "community_results", "result"))
 }
 
-// communityFrom builds the community found at data, or explains why the
-// response has none.
-func communityFrom(c *twitg0.Client, resp any, data map[string]any) (*Community, error) {
+// communityAdoptIDStr copies id_str to rest_id, in place, and returns data.
+// Mutations and tweets embed the community with id_str only, while
+// newCommunity reads rest_id like the community documents have it.
+func communityAdoptIDStr(data map[string]any) map[string]any {
+	if id, ok := data["id_str"]; ok {
+		data["rest_id"] = id
+	}
+	return data
+}
+
+// communityOrNotFound builds the community at data, or reports ErrNotFound
+// for a community X did not resolve.
+func communityOrNotFound(c *twitg0.Client, data map[string]any) (*Community, error) {
 	if cm := newCommunity(c, data); cm != nil {
 		return cm, nil
 	}
-	return nil, core.MissingError(resp, twitg0.ErrNotFound, "the community does not exist")
+	return nil, core.NewErr(twitg0.ErrNotFound, "the community does not exist")
 }
 
 // communitySliceCursor is the cursor to the next page of a community slice
 // (search results, members, moderators); "" on the last page.
 func communitySliceCursor(resp any) string {
-	if info := jsonx.FindFirstMap(resp, "slice_info"); info != nil {
-		return jsonx.Str(info, "next_cursor")
+	// slice_info is where the slice keeps it; the generic search is only for
+	// a response laid out differently.
+	if cursor := jsonx.Str(jsonx.FindFirstMap(resp, "slice_info"), "next_cursor"); cursor != "" {
+		return cursor
 	}
 	cursor, _ := jsonx.FindFirst(resp, "next_cursor").(string)
 	return cursor
@@ -314,7 +329,7 @@ func Search(ctx context.Context, c *twitg0.Client, query, cursor string) (*twitg
 	}), nil
 }
 
-// Get fetches a community by id.
+// Get fetches a community by id. It returns ErrNotFound for an unknown id.
 func Get(ctx context.Context, c *twitg0.Client, communityID string) (*Community, error) {
 	resp, _, err := core.From(c).GQLGet(ctx, api.GQLCommunityQuery, core.Vars{"communityId": communityID}, core.Vars{
 		"c9s_list_members_action_api_enabled": false,
@@ -323,11 +338,19 @@ func Get(ctx context.Context, c *twitg0.Client, communityID string) (*Community,
 	if err != nil {
 		return nil, err
 	}
-	return communityFrom(c, resp, jsonx.FindFirstMap(resp, "result"))
+	// The community is read by path first: it embeds its creator, its admin
+	// and a few members, each under a `result` of its own.
+	data := jsonx.Map(resp, "data", "communityResults", "result")
+	if data == nil {
+		data = jsonx.FindFirstMap(resp, "result")
+	}
+	return communityOrNotFound(c, data)
 }
 
-// GetTweets retrieves the tweets of one tab of a community.
+// GetTweets retrieves the tweets of one tab of a community; a count of 0
+// asks for 40.
 func GetTweets(ctx context.Context, c *twitg0.Client, communityID string, tweetType CommunityTweetType, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	count = core.CountOr(count, 40)
 	v := core.Vars{"communityId": communityID, "count": count, "withCommunity": true}
 	endpoint := api.GQLCommunityTweetsTimeline
 	switch tweetType {
@@ -364,9 +387,11 @@ func GetTweets(ctx context.Context, c *twitg0.Client, communityID string, tweetT
 	}), nil
 }
 
-// GetTimeline retrieves the tweets of the communities the
-// authenticated account has joined. FromTweet finds the community of each.
+// GetTimeline retrieves the tweets of the communities the authenticated
+// account has joined; a count of 0 asks for 20. FromTweet finds the community
+// of each.
 func GetTimeline(ctx context.Context, c *twitg0.Client, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	count = core.CountOr(count, 20)
 	v := core.Vars{"count": count, "withCommunity": true}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -379,9 +404,14 @@ func GetTimeline(ctx context.Context, c *twitg0.Client, count int, cursor string
 	var tweetsList []*tweets.Tweet
 	for _, t := range communityEntryTweets(c, entries, "tweet") {
 		// A promoted entry belongs to no community.
-		if FromTweet(c, t) != nil {
-			tweetsList = append(tweetsList, t)
+		data := jsonx.Map(t.Raw, "community_results", "result")
+		if data == nil {
+			continue
 		}
+		if _, err := communityOrNotFound(c, communityAdoptIDStr(data)); err != nil {
+			return nil, err
+		}
+		tweetsList = append(tweetsList, t)
 	}
 	return core.NewResult(tweetsList, count, jsonx.LastCursor(entries), jsonx.CursorAt(entries, -2), func(ctx context.Context, cur string) (*twitg0.Result[*tweets.Tweet], error) {
 		return GetTimeline(ctx, c, count, cur)
@@ -403,22 +433,33 @@ func communityMembership(ctx context.Context, c *twitg0.Client, endpoint, key, c
 	if err != nil {
 		return nil, err
 	}
-	return communityFrom(c, resp, jsonx.Map(resp, "data", key))
+	data := jsonx.Map(resp, "data", key)
+	if data == nil {
+		return nil, core.MissingError(resp, twitg0.ErrNotFound, "the community does not exist")
+	}
+	return communityOrNotFound(c, communityAdoptIDStr(data))
 }
 
 // RequestToJoin asks to join a community that reviews its members.
-// answer replies to the community's join question and may be empty.
+// answer replies to the community's join question and may be empty. It
+// returns ErrNotFound when X answers without the community.
 func RequestToJoin(ctx context.Context, c *twitg0.Client, communityID, answer string) (*Community, error) {
 	resp, _, err := core.From(c).GQLPost(ctx, api.GQLRequestToJoinCommunity,
 		core.Vars{"communityId": communityID, "answer": answer}, api.JoinCommunityFeatures, nil)
 	if err != nil {
 		return nil, err
 	}
-	return communityFrom(c, resp, jsonx.FindFirstMap(resp, "result"))
+	data := jsonx.FindFirstMap(resp, "result")
+	if data == nil {
+		return nil, core.NewErr(twitg0.ErrNotFound, "the community does not exist")
+	}
+	return communityOrNotFound(c, communityAdoptIDStr(data))
 }
 
-// communityUsers retrieves one page of a community's member slice.
+// communityUsers retrieves one page of a community's member slice; a count of
+// 0 asks for 20.
 func communityUsers(ctx context.Context, c *twitg0.Client, endpoint, communityID string, count int, cursor string) (*twitg0.Result[*CommunityMember], error) {
+	count = core.CountOr(count, 20)
 	v := core.Vars{"communityId": communityID, "count": count}
 	if cursor != "" {
 		v["cursor"] = cursor
@@ -442,18 +483,20 @@ func communityUsers(ctx context.Context, c *twitg0.Client, endpoint, communityID
 	}), nil
 }
 
-// GetMembers retrieves the members of a community.
+// GetMembers retrieves the members of a community; a count of 0 asks for 20.
 func GetMembers(ctx context.Context, c *twitg0.Client, communityID string, count int, cursor string) (*twitg0.Result[*CommunityMember], error) {
 	return communityUsers(ctx, c, api.GQLMembersSliceTimelineQuery, communityID, count, cursor)
 }
 
-// GetModerators retrieves the moderators of a community.
+// GetModerators retrieves the moderators of a community; a count of 0 asks
+// for 20.
 func GetModerators(ctx context.Context, c *twitg0.Client, communityID string, count int, cursor string) (*twitg0.Result[*CommunityMember], error) {
 	return communityUsers(ctx, c, api.GQLModeratorsSliceTimelineQuery, communityID, count, cursor)
 }
 
-// SearchTweets searches tweets in a community.
+// SearchTweets searches tweets in a community; a count of 0 asks for 20.
 func SearchTweets(ctx context.Context, c *twitg0.Client, communityID, query string, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	count = core.CountOr(count, 20)
 	v := core.Vars{
 		"count":                    count,
 		"query":                    query,

@@ -55,6 +55,11 @@ func TestCreateGroup(t *testing.T) {
 	if g, err = CreateGroup(ctx, c, []string{"8", "77"}, "first", ""); err != nil || g.ID != "G1" {
 		t.Fatalf("fallback: %+v %v", g, err)
 	}
+	// The last message entry decides.
+	fx.On("dm/new2.json", `{"entries":[{"message":{"conversation_id":"G0"}},{"message":{"conversation_id":"G1"}}]}`)
+	if g, err = CreateGroup(ctx, c, []string{"8", "77"}, "first", ""); err != nil || g.ID != "G1" {
+		t.Fatalf("last entry: %+v %v", g, err)
+	}
 	fx.On("dm/new2.json", `{}`)
 	if _, err = CreateGroup(ctx, c, []string{"8", "77"}, "first", ""); !errors.Is(err, twitg0.ErrTwitter) {
 		t.Fatalf("want ErrTwitter, got %v", err)
@@ -94,7 +99,7 @@ func TestGroupMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := g.SendMessage(ctx, "hello", "555", "21")
+	m, err := g.SendMessage(ctx, "hello", &SendOptions{MediaID: "555", ReplyTo: "21"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +133,10 @@ func TestGroupMessages(t *testing.T) {
 	if got, err := page.Items[0].Group(ctx); err != nil || got.Name != "gophers" {
 		t.Fatalf("message group: %+v %v", got, err)
 	}
-	if _, err = newMessage(c, map[string]any{"id": "1"}, "7", "42").Group(ctx); err == nil {
-		t.Error("a one-to-one message has no group")
-	}
 
 	// X leaving the sender out: we sent it.
 	fx.On("dm/new2.json", `{"entries":[{"message":{"message_data":{"id":"31","text":"x"}}}]}`)
-	if m, err = SendToGroup(ctx, c, "G1", "x", "", ""); err != nil || m.SenderID != "42" {
+	if m, err = SendToGroup(ctx, c, "G1", "x", nil); err != nil || m.SenderID != "42" {
 		t.Fatalf("sender fallback: %+v %v", m, err)
 	}
 }
@@ -158,15 +160,17 @@ func TestGroupMembersAndName(t *testing.T) {
 	if body["queryId"] != "oBwyQ0_xVbAQ8FAyG0pCRA" || jsonx.Str(body, "variables", "conversationId") != "G1" || strings.Join(ids, ",") != "9,10" {
 		t.Errorf("body = %v", body)
 	}
-	if err = g.AddMembers(ctx, nil); err == nil {
-		t.Error("empty userIDs must fail")
-	}
+	// The response comes back whatever its body says, and an empty list is
+	// sent as it is.
 	fx.On("AddParticipantsMutation", `{"errors":[{"message":"cannot add"}]}`)
-	if err = g.AddMembers(ctx, []string{"9"}); !errors.Is(err, twitg0.ErrTwitter) {
-		t.Fatalf("want ErrTwitter, got %v", err)
+	if err = g.AddMembers(ctx, nil); err != nil {
+		t.Fatalf("a 200 answer is a success: %v", err)
+	}
+	if b := fx.Last("AddParticipantsMutation").Body; !strings.Contains(b, `"addedParticipants":[]`) {
+		t.Errorf("empty list sent as %s", b)
 	}
 
-	if err = g.Rename(ctx, "go & friends"); err != nil || g.Name != "go & friends" {
+	if err = g.ChangeName(ctx, "go & friends"); err != nil || g.Name != "gophers" {
 		t.Fatalf("rename: %q %v", g.Name, err)
 	}
 	call := fx.Last("/update_name.json")

@@ -42,11 +42,11 @@ func TestSendDM(t *testing.T) {
 	ctx := context.Background()
 	fx.On("dm/new2.json", dmSentJSON)
 
-	m, err := Send(ctx, c, "7", "hi", "555", "99")
+	m, err := Send(ctx, c, "7", "hi", &SendOptions{MediaID: "555", ReplyTo: "99"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "100" || m.Text != "hi" || m.SenderID != "42" || m.RecipientID != "7" || m.GroupID != "" {
+	if m.ID != "100" || m.Text != "hi" || m.SenderID != "42" || m.RecipientID != "7" || m.groupID != "" {
 		t.Fatalf("bad message: %+v", m)
 	}
 	if m.RepliedToID() != "99" || m.RepliedToText() != "yo" || m.SentAt().UnixMilli() != 1700000000000 {
@@ -69,7 +69,7 @@ func TestSendDM(t *testing.T) {
 	// Without the optional arguments the keys are left out, and ids X
 	// omits fall back to the ones the call was made with.
 	fx.On("dm/new2.json", `{"entries":[{"message":{"message_data":{"id":"101","time":"1","text":"x"}}}]}`)
-	m, err = Send(ctx, c, "7", "x", "", "")
+	m, err = Send(ctx, c, "7", "x", nil)
 	if err != nil || m.SenderID != "42" || m.RecipientID != "7" {
 		t.Fatalf("fallback ids: %+v %v", m, err)
 	}
@@ -82,7 +82,7 @@ func TestSendDM(t *testing.T) {
 	}
 
 	fx.On("dm/new2.json", `{"entries":[]}`)
-	if _, err = Send(ctx, c, "7", "x", "", ""); !errors.Is(err, twitg0.ErrTwitter) {
+	if _, err = Send(ctx, c, "7", "x", nil); !errors.Is(err, twitg0.ErrTwitter) {
 		t.Fatalf("want ErrTwitter for an answer without a message, got %v", err)
 	}
 }
@@ -126,8 +126,7 @@ func TestMessageMethods(t *testing.T) {
 		t.Errorf("add reaction body = %v", body)
 	}
 
-	group := newMessage(c, map[string]any{"id": "103"}, "7", "")
-	group.GroupID = "G1"
+	group := newGroupMessage(c, map[string]any{"id": "103"}, "7", "G1")
 	if err := group.RemoveReaction(ctx, "x"); err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +143,14 @@ func TestMessageMethods(t *testing.T) {
 		t.Errorf("delete body = %v", body)
 	}
 
-	// A 200 that carries nothing but errors is a failure.
+	// The response is handed back unread: errors in a 200 body are no failure.
 	fx.On("DMMessageDeleteMutation", `{"errors":[{"message":"nope","code":349}]}`)
-	var apiErr *twitg0.APIError
-	if err := Delete(ctx, c, "100"); !errors.As(err, &apiErr) || apiErr.Code != 349 || apiErr.Message != "nope" {
-		t.Fatalf("want code 349, got %v", err)
+	if err := Delete(ctx, c, "100"); err != nil {
+		t.Fatalf("a 200 answer is a success, got %v", err)
+	}
+	fx.On("useDMReactionMutationAddMutation", `{"errors":[{"message":"already reacted"}]}`)
+	if err := in.AddReaction(ctx, "x"); err != nil {
+		t.Fatalf("a 200 answer is a success, got %v", err)
 	}
 }
 
@@ -176,9 +178,10 @@ func TestMessageAttachment(t *testing.T) {
 		t.Errorf("content type on a GET: %v", call.Header)
 	}
 
-	fx.OnStatus("ton.twitter.com", 404, ``)
-	if _, err = m.DownloadAttachment(ctx); !errors.Is(err, twitg0.ErrNotFound) {
-		t.Fatalf("want ErrNotFound, got %v", err)
+	// The status is not looked at: the body of the refusal comes back.
+	fx.OnStatus("ton.twitter.com", 404, `gone`)
+	if data, err = m.DownloadAttachment(ctx); err != nil || string(data) != "gone" {
+		t.Fatalf("download of a refused file: %q %v", data, err)
 	}
 	if _, err = newMessage(c, map[string]any{"id": "2"}, "7", "42").DownloadAttachment(ctx); err == nil {
 		t.Fatal("a message without attachment must fail")
@@ -305,7 +308,7 @@ func TestConversationMethods(t *testing.T) {
 	one := newConversation(c, map[string]any{"conversation_id": "7-42", "type": "ONE_TO_ONE",
 		"participants": []any{map[string]any{"user_id": "42"}, map[string]any{"user_id": "7"}}}, "42")
 	page, err := one.GetHistory(ctx, "")
-	if err != nil || page.Len() != 1 || page.Items[0].GroupID != "" {
+	if err != nil || page.Len() != 1 || page.Items[0].groupID != "" {
 		t.Fatalf("history: %+v %v", page, err)
 	}
 	if !strings.Contains(fx.Last("dm/conversation/").URL, "/dm/conversation/7-42.json") {
@@ -314,7 +317,7 @@ func TestConversationMethods(t *testing.T) {
 
 	group := newConversation(c, map[string]any{"conversation_id": "G1", "type": "GROUP_DM"}, "42")
 	page, err = group.GetHistory(ctx, "50")
-	if err != nil || page.Len() != 1 || page.Items[0].GroupID != "G1" {
+	if err != nil || page.Len() != 1 || page.Items[0].groupID != "G1" {
 		t.Fatalf("group history: %+v %v", page, err)
 	}
 	call := fx.Last("dm/conversation/")

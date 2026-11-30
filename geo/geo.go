@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sadewadee/twitg0"
 	"github.com/sadewadee/twitg0/internal/api"
@@ -13,15 +14,25 @@ import (
 	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
-// GeoPoint is a coordinate in decimal degrees, see SearchGeoOptions.
+// GeoPoint is a coordinate in decimal degrees, see GeoQuery.
 type GeoPoint struct {
 	Lat  float64
 	Long float64
 }
 
+// geoFloat renders a coordinate the way the web client puts a float on the
+// wire: shortest form, always with a fractional part ("35.0").
+func geoFloat(f float64) string {
+	s := strconv.FormatFloat(f, 'g', -1, 64)
+	if strings.ContainsAny(s, ".eIN") {
+		return s
+	}
+	return s + ".0"
+}
+
 func geoSetPoint(q url.Values, lat, long float64) {
-	q.Set("lat", strconv.FormatFloat(lat, 'f', -1, 64))
-	q.Set("long", strconv.FormatFloat(long, 'f', -1, 64))
+	q.Set("lat", geoFloat(lat))
+	q.Set("long", geoFloat(long))
 }
 
 // geoSetOptional adds the query parameters the geo endpoints share, leaving
@@ -66,9 +77,9 @@ func Reverse(ctx context.Context, c *twitg0.Client, lat, long float64, opts *Rev
 	return geoPlaces(c, resp)
 }
 
-// SearchGeoOptions says what Search looks for; give at least one of
-// Point, Query and IP.
-type SearchGeoOptions struct {
+// GeoQuery says what Search looks for; give at least one of Point, Query and
+// IP.
+type GeoQuery struct {
 	// Point is the coordinate to search around.
 	Point *GeoPoint
 	// Query is free-form text to match, best suited for finding nearby
@@ -84,18 +95,18 @@ type SearchGeoOptions struct {
 }
 
 // Search searches for places that can be attached to a tweet.
-func Search(ctx context.Context, c *twitg0.Client, opts SearchGeoOptions) ([]*Place, error) {
+func Search(ctx context.Context, c *twitg0.Client, query GeoQuery) ([]*Place, error) {
 	q := url.Values{}
-	if opts.Point != nil {
-		geoSetPoint(q, opts.Point.Lat, opts.Point.Long)
+	if query.Point != nil {
+		geoSetPoint(q, query.Point.Lat, query.Point.Long)
 	}
-	if opts.Query != "" {
-		q.Set("query", opts.Query)
+	if query.Query != "" {
+		q.Set("query", query.Query)
 	}
-	if opts.IP != "" {
-		q.Set("ip", opts.IP)
+	if query.IP != "" {
+		q.Set("ip", query.IP)
 	}
-	geoSetOptional(q, opts.Granularity, opts.MaxResults)
+	geoSetOptional(q, query.Granularity, query.MaxResults)
 	resp, _, err := core.From(c).Get(ctx, api.V11SearchGeo, &core.Call{Query: q})
 	if err != nil {
 		return nil, err
@@ -121,9 +132,6 @@ func geoPlaces(c *twitg0.Client, resp any) ([]*Place, error) {
 
 // GetPlace fetches a place by id.
 func GetPlace(ctx context.Context, c *twitg0.Client, id string) (*Place, error) {
-	if id == "" {
-		return nil, fmt.Errorf("twitg0: a place id is required")
-	}
 	resp, _, err := core.From(c).Get(ctx, fmt.Sprintf(api.V11GetPlace, url.PathEscape(id)), nil)
 	if err != nil {
 		return nil, err
