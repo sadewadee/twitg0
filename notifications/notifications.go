@@ -70,16 +70,20 @@ func (n *Notification) String() string { return `<Notification id="` + n.ID + `"
 // notificationEpochMs is the origin of snowflake ids, in unix milliseconds.
 const notificationEpochMs = 1288834974657
 
-// Get fetches a page of the logged in account's notifications.
-// The Mentions tab carries tweets rather than notifications proper: each
-// comes back as a Notification with an empty Message around the mentioning
-// tweet.
+// Get fetches a page of the logged in account's notifications, in the order
+// X lists them (newest first); a count of 0 asks for 40. The Mentions tab
+// carries tweets rather than notifications proper: each comes back as a
+// Notification with an empty Message around the mentioning tweet.
+//
+// Tweet and FromUser are nil when the notification concerns none, and also
+// when X left the object it points at out of the response.
 func Get(ctx context.Context, c *twitg0.Client, typ NotificationType, count int, cursor string) (*twitg0.Result[*Notification], error) {
 	kind := strings.ToLower(string(typ))
 	endpoint, ok := notificationEndpoints[kind]
 	if !ok {
 		return nil, fmt.Errorf("twitg0: invalid notification type %q; expected one of All, Verified, Mentions", typ)
 	}
+	count = core.CountOr(count, 40)
 	q := url.Values{"count": {strconv.Itoa(count)}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
@@ -102,18 +106,17 @@ func Get(ctx context.Context, c *twitg0.Client, typ NotificationType, count int,
 			tweetsList[id] = tweets.ParseV11(c, m, usersList[jsonx.Str(m, "user_id_str")])
 		}
 	}
-	// `timeline` is searched on its own so that nothing inside globalObjects
-	// can pass for the entry list.
-	timeline := jsonx.Dig(resp, "timeline")
-	if timeline == nil {
-		timeline = resp
+	// `timeline` is searched first so that nothing inside globalObjects can
+	// pass for the entry list.
+	entries := jsonx.FindFirstSlice(jsonx.Dig(resp, "timeline"), "entries")
+	if entries == nil {
+		entries = jsonx.FindFirstSlice(resp, "entries")
 	}
-	entries := jsonx.FindFirstSlice(timeline, "entries")
 
 	var notifications []*Notification
 	if raw := jsonx.Map(global, "notifications"); raw != nil {
-		for _, data := range raw {
-			m, ok := data.(map[string]any)
+		for _, key := range jsonx.OrderedKeys(raw) {
+			m, ok := raw[key].(map[string]any)
 			if !ok {
 				continue
 			}
@@ -122,15 +125,11 @@ func Get(ctx context.Context, c *twitg0.Client, typ NotificationType, count int,
 				tweetsList[jsonx.Str(actions, "targetObjects", 0, "tweet", "id")],
 				usersList[jsonx.Str(actions, "fromUsers", 0, "user", "id")]))
 		}
-		// X sends the notifications as an object and a Go map has no order,
-		// so restore the timeline's: newest first.
-		sort.Slice(notifications, func(i, j int) bool {
-			a, b := notifications[i], notifications[j]
-			if a.TimestampMs != b.TimestampMs {
-				return a.TimestampMs > b.TimestampMs
-			}
-			return a.ID > b.ID
-		})
+		// X sends the notifications as an object, in the order the timeline
+		// shows them. The timeline entries name the notifications in that
+		// order and are what decides it; any the entries do not name
+		// follow, in the order of the object.
+		notificationSort(notifications, entries)
 	} else if kind == "mentions" {
 		// The Mentions timeline omits the `notifications` key entirely: the
 		// mention / reply tweets are referenced by `tweet-*` timeline entries
@@ -159,7 +158,10 @@ func Get(ctx context.Context, c *twitg0.Client, typ NotificationType, count int,
 	var next string
 	for _, entry := range entries {
 		if strings.HasPrefix(jsonx.Str(entry, "entryId"), "cursor-bottom") {
-			next, _ = jsonx.FindFirst(entry, "value").(string)
+			// Read by path first; the search is for a layout without it.
+			if next = jsonx.Str(entry, "content", "operation", "cursor", "value"); next == "" {
+				next, _ = jsonx.FindFirst(entry, "value").(string)
+			}
 			break
 		}
 	}
@@ -168,4 +170,32 @@ func Get(ctx context.Context, c *twitg0.Client, typ NotificationType, count int,
 	return core.NewResult(notifications, count, next, "", func(ctx context.Context, cur string) (*twitg0.Result[*Notification], error) {
 		return Get(ctx, c, typ, count, cur)
 	}), nil
+}
+
+// notificationSort puts notifications in the order the timeline entries name
+// them (an entry id "notification-<id>", or the id in the entry's
+// notification item). The ones no entry names stay behind them, in their
+// original order.
+func notificationSort(ns []*Notification, entries []any) {
+	rank := map[string]int{}
+	for _, entry := range entries {
+		id := jsonx.Str(entry, "content", "item", "content", "notification", "id")
+		if id == "" {
+			id, _ = strings.CutPrefix(jsonx.Str(entry, "entryId"), "notification-")
+		}
+		if _, seen := rank[id]; id != "" && !seen {
+			rank[id] = len(rank)
+		}
+	}
+	sort.SliceStable(ns, func(i, j int) bool {
+		ra, okA := rank[ns[i].ID]
+		rb, okB := rank[ns[j].ID]
+		switch {
+		case okA && okB:
+			return ra < rb
+		case okA != okB:
+			return okA
+		}
+		return false
+	})
 }

@@ -74,8 +74,9 @@ func Unmute(ctx context.Context, c *twitg0.Client, userID string) (*User, error)
 
 // relationsTimeline reads one page of a GraphQL user timeline: followers,
 // following, subscriptions, or - with an empty userID - the logged in
-// account's muted / blocked accounts.
+// account's muted / blocked accounts. A count of 0 asks for 20.
 func relationsTimeline(ctx context.Context, c *twitg0.Client, endpoint, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
+	count = core.CountOr(count, 20)
 	v := core.Vars{"count": count, "includePromotedContent": false}
 	if userID != "" {
 		v["userId"] = userID
@@ -105,10 +106,7 @@ func relationsTimeline(ctx context.Context, c *twitg0.Client, endpoint, userID s
 		id := jsonx.Str(item, "entryId")
 		switch {
 		case strings.HasPrefix(id, "user"):
-			data := jsonx.Map(item, "content", "itemContent", "user_results", "result")
-			if data == nil {
-				data = jsonx.FindFirstMap(item, "result")
-			}
+			data := userResult(item)
 			// An entry without a result is an account hidden by the viewer's
 			// "Quality Filter" setting; turning it off on X is the only way
 			// to get those accounts listed.
@@ -127,44 +125,73 @@ func relationsTimeline(ctx context.Context, c *twitg0.Client, endpoint, userID s
 	}), nil
 }
 
-// GetMuted lists the accounts the logged in user has muted.
+// userResultPaths are the places a user result sits in, relative to a
+// timeline entry, a module item or an itemContent.
+var userResultPaths = [][]any{
+	{"content", "itemContent", "user_results", "result"},
+	{"item", "itemContent", "user_results", "result"},
+	{"itemContent", "user_results", "result"},
+	{"user_results", "result"},
+}
+
+// userResult returns the user result a timeline entry carries, or nil.
+//
+// The known paths come before the generic search: a promoted account also
+// carries promotedMetadata.advertiser_results.result, which a search in
+// document order reaches before user_results.
+func userResult(entry any) map[string]any {
+	for _, path := range userResultPaths {
+		if r := jsonx.Map(entry, path...); r != nil {
+			return r
+		}
+	}
+	return jsonx.FindFirstMap(entry, "result")
+}
+
+// GetMuted lists the accounts the logged in user has muted; a count of 0
+// asks for 20.
 func GetMuted(ctx context.Context, c *twitg0.Client, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLMutedAccounts, "", count, cursor)
 }
 
-// GetBlocked lists the accounts the logged in user has blocked.
+// GetBlocked lists the accounts the logged in user has blocked; a count of 0
+// asks for 20.
 func GetBlocked(ctx context.Context, c *twitg0.Client, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLBlockedAccounts, "", count, cursor)
 }
 
-// GetFollowers lists the followers of a user.
+// GetFollowers lists the followers of a user; a count of 0 asks for 20. It
+// returns ErrUserUnavailable for a protected, suspended or deactivated
+// account, like the other user timelines below.
 func GetFollowers(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLFollowers, userID, count, cursor)
 }
 
-// GetVerifiedFollowers lists the verified followers of a user.
+// GetVerifiedFollowers lists the verified followers of a user; a count of 0
+// asks for 20.
 func GetVerifiedFollowers(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLBlueVerifiedFollowers, userID, count, cursor)
 }
 
 // GetFollowersYouKnow lists the followers of a user that the logged in
-// account follows too.
+// account follows too; a count of 0 asks for 20.
 func GetFollowersYouKnow(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLFollowersYouKnow, userID, count, cursor)
 }
 
-// GetFollowing lists the accounts a user follows.
+// GetFollowing lists the accounts a user follows; a count of 0 asks for 20.
 func GetFollowing(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLFollowing, userID, count, cursor)
 }
 
-// GetSubscriptions lists the creators a user is subscribed to.
+// GetSubscriptions lists the creators a user is subscribed to; a count of 0
+// asks for 20.
 func GetSubscriptions(ctx context.Context, c *twitg0.Client, userID string, count int, cursor string) (*twitg0.Result[*User], error) {
 	return relationsTimeline(ctx, c, api.GQLUserCreatorSubscriptions, userID, count, cursor)
 }
 
 // GetLatestFriends lists the accounts a user follows, newest first. Give
-// either userID or screenName; count goes up to 200.
+// either userID or screenName; a count of 0 asks for 200, the maximum.
 func GetLatestFriends(ctx context.Context, c *twitg0.Client, userID, screenName string, count int, cursor string) (*twitg0.Result[*User], error) {
 	// X retired the v1.1 friends/list endpoint (it 404s), so this goes
 	// through the GraphQL Following timeline, resolving the screen name to
@@ -179,7 +206,7 @@ func GetLatestFriends(ctx context.Context, c *twitg0.Client, userID, screenName 
 		}
 		userID = u.ID
 	}
-	return relationsTimeline(ctx, c, api.GQLFollowing, userID, count, cursor)
+	return relationsTimeline(ctx, c, api.GQLFollowing, userID, core.CountOr(count, 200), cursor)
 }
 
 // relationsV11Query builds the query of the cursored v1.1 friendship
@@ -198,7 +225,9 @@ func relationsV11Query(userID, screenName string, count int, cursor string) url.
 }
 
 // relationsV11Cursor reads a v1.1 cursor, which is the number 0 when there
-// is no page in that direction.
+// is no page in that direction. 0 reads as "": it is the one cursor value
+// that must not be followed, which is what an empty cursor means everywhere
+// else in the package.
 func relationsV11Cursor(resp any, key string) string {
 	if cur := jsonx.Str(resp, key); cur != "0" {
 		return cur
@@ -207,9 +236,10 @@ func relationsV11Cursor(resp any, key string) string {
 }
 
 // GetLatestFollowers lists the followers of a user, newest first. Give
-// either userID or screenName (neither reads the logged in account); count
-// goes up to 200.
+// either userID or screenName (neither reads the logged in account); a
+// count of 0 asks for 200, the maximum.
 func GetLatestFollowers(ctx context.Context, c *twitg0.Client, userID, screenName string, count int, cursor string) (*twitg0.Result[*User], error) {
+	count = core.CountOr(count, 200)
 	resp, _, err := core.From(c).Get(ctx, api.V11FollowersList, &core.Call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -226,7 +256,10 @@ func GetLatestFollowers(ctx context.Context, c *twitg0.Client, userID, screenNam
 		}), nil
 }
 
+// relationsIDs reads one page of a v1.1 id list. The ids are strings like
+// every other id of the package, although X sends them as numbers.
 func relationsIDs(ctx context.Context, c *twitg0.Client, endpoint, userID, screenName string, count int, cursor string) (*twitg0.Result[string], error) {
+	count = core.CountOr(count, 5000)
 	resp, _, err := core.From(c).Get(ctx, endpoint, &core.Call{Query: relationsV11Query(userID, screenName, count, cursor)})
 	if err != nil {
 		return nil, err
@@ -238,13 +271,13 @@ func relationsIDs(ctx context.Context, c *twitg0.Client, endpoint, userID, scree
 }
 
 // GetFollowerIDs lists the ids of the followers of a user. Give either
-// userID or screenName; count goes up to 5000.
+// userID or screenName; a count of 0 asks for 5000, the maximum.
 func GetFollowerIDs(ctx context.Context, c *twitg0.Client, userID, screenName string, count int, cursor string) (*twitg0.Result[string], error) {
 	return relationsIDs(ctx, c, api.V11FollowersIds, userID, screenName, count, cursor)
 }
 
 // GetFriendIDs lists the ids of the accounts a user follows. Give either
-// userID or screenName; count goes up to 5000.
+// userID or screenName; a count of 0 asks for 5000, the maximum.
 func GetFriendIDs(ctx context.Context, c *twitg0.Client, userID, screenName string, count int, cursor string) (*twitg0.Result[string], error) {
 	return relationsIDs(ctx, c, api.V11FriendsIds, userID, screenName, count, cursor)
 }

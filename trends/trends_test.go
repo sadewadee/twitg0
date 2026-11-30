@@ -47,6 +47,9 @@ func TestGetTrends(t *testing.T) {
 	}
 
 	// X hands back its own number of trends; count trims.
+	if _, err = Get(ctx, c, TrendsNews, 0, nil); err != nil || !strings.Contains(fx.Last("GenericTimelineById").Query["variables"], `"count":20`) {
+		t.Errorf("count 0 must send the default 20: %v", err)
+	}
 	if trends, err = Get(ctx, c, "Trending", 2, nil); err != nil || len(trends) != 2 {
 		t.Fatalf("trimmed trends = %v, %v", trends, err)
 	}
@@ -54,8 +57,11 @@ func TestGetTrends(t *testing.T) {
 		t.Errorf("variables = %s", v)
 	}
 
-	if _, err = Get(ctx, c, "politics", 20, nil); err == nil {
-		t.Error("want an error for an unknown category")
+	// An unknown category is an empty answer, and costs no
+	// request.
+	before := len(fx.Calls())
+	if trends, err = Get(ctx, c, "politics", 20, nil); err != nil || len(trends) != 0 || len(fx.Calls()) != before {
+		t.Errorf("unknown category: %v, %v, %d requests", trends, err, len(fx.Calls())-before)
 	}
 }
 
@@ -70,6 +76,10 @@ func TestGetTrendsRetries(t *testing.T) {
 		t.Fatalf("%v, %v after %d requests", trends, err, fx.Count("GenericTimelineById"))
 	}
 	if _, err = Get(ctx, c, TrendsSports, 20, &TrendsOptions{Attempts: 1}); err != nil || fx.Count("GenericTimelineById") != 4 {
+		t.Fatalf("%v after %d requests", err, fx.Count("GenericTimelineById"))
+	}
+	// A negative number turns retrying off too.
+	if _, err = Get(ctx, c, TrendsSports, 20, &TrendsOptions{Attempts: -1}); err != nil || fx.Count("GenericTimelineById") != 5 {
 		t.Fatalf("%v after %d requests", err, fx.Count("GenericTimelineById"))
 	}
 
@@ -126,7 +136,7 @@ func TestPlaceTrends(t *testing.T) {
 	}
 	tokyo := locs[1]
 	if tokyo.Name != "Tokyo" || tokyo.Country != "Japan" || tokyo.CountryCode != "JP" || tokyo.ParentID != 23424856 ||
-		tokyo.PlaceTypeCode != 7 || tokyo.PlaceTypeName != "Town" || tokyo.String() != `<Location name="Tokyo" woeid=1118370>` {
+		tokyo.PlaceType.Code != 7 || tokyo.PlaceType.Name != "Town" || tokyo.String() != `<Location name="Tokyo" woeid=1118370>` {
 		t.Errorf("bad location: %+v", tokyo)
 	}
 

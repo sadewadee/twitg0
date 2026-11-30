@@ -20,9 +20,24 @@ const (
 	Media  Product = "Media"
 )
 
-// Tweets searches tweets. count is between 1 and 20; pass "" as cursor
-// for the first page and use Result.Next for the following ones.
+// defaultCount is the page size a search asks for when count is not set.
+const defaultCount = 20
+
+// capitalize upper-cases the first letter and lower-cases the rest, so
+// "media" and "MEDIA" both name the Media tab.
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + strings.ToLower(s[1:])
+}
+
+// Tweets searches tweets. product is matched case-insensitively. count is
+// between 1 and 20, and 0 asks for 20; pass "" as cursor for the first page
+// and use Result.Next for the following ones.
 func Tweets(ctx context.Context, c *twitg0.Client, query string, product Product, count int, cursor string) (*twitg0.Result[*tweets.Tweet], error) {
+	product = Product(capitalize(string(product)))
+	count = core.CountOr(count, defaultCount)
 	resp, err := core.From(c).SearchTimeline(ctx, query, string(product), count, cursor)
 	if err != nil {
 		return nil, err
@@ -64,7 +79,8 @@ func Tweets(ctx context.Context, c *twitg0.Client, query string, product Product
 			prev = jsonx.CursorAt(entries, -2)
 		} else {
 			// Later pages carry their cursors in replace-entry
-			// instructions at the end of the list.
+			// instructions at the end of the list. An instruction without
+			// an `entry` (TerminateTimeline) simply has no cursor.
 			next = jsonx.Str(instructions, -1, "entry", "content", "value")
 			prev = jsonx.Str(instructions, -2, "entry", "content", "value")
 		}
@@ -74,8 +90,22 @@ func Tweets(ctx context.Context, c *twitg0.Client, query string, product Product
 	}), nil
 }
 
-// Users searches accounts.
+// userResult is the user carried by a People search entry, or nil for an
+// entry X could not resolve (deleted or restricted user), which arrives
+// without `result`. The known path is read before the generic search: a
+// promoted account also carries promotedMetadata.advertiser_results.result,
+// which the generic search could reach first.
+func userResult(entry any) map[string]any {
+	if r := jsonx.Map(entry, "content", "itemContent", "user_results", "result"); r != nil {
+		return r
+	}
+	return jsonx.FindFirstMap(entry, "result")
+}
+
+// Users searches accounts. A count of 0 asks for 20; pass "" as cursor for
+// the first page and use Result.Next for the following ones.
 func Users(ctx context.Context, c *twitg0.Client, query string, count int, cursor string) (*twitg0.Result[*users.User], error) {
+	count = core.CountOr(count, defaultCount)
 	resp, err := core.From(c).SearchTimeline(ctx, query, "People", count, cursor)
 	if err != nil {
 		return nil, err
@@ -86,9 +116,7 @@ func Users(ctx context.Context, c *twitg0.Client, query string, count int, curso
 		if !jsonx.Has(item, "content", "itemContent") {
 			continue
 		}
-		// An entry X could not resolve (deleted or restricted user)
-		// arrives without `result`.
-		if data := jsonx.FindFirstMap(item, "result"); data != nil {
+		if data := userResult(item); data != nil {
 			usersList = append(usersList, users.Parse(c, data))
 		}
 	}

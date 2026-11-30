@@ -4,28 +4,25 @@ import (
 	"context"
 
 	"github.com/sadewadee/twitg0/internal/api"
-	"github.com/sadewadee/twitg0/internal/jsonx"
 )
 
 // Mutate sends a GraphQL mutation whose answer carries nothing worth
-// returning. X can report a refusal with status 200 and an `errors` array
-// next to empty data or a null result; those must not read as success.
-// Errors next to a result are a nested field failing, not the mutation.
-func (s *Session) Mutate(ctx context.Context, endpoint string, v, feats Vars, fallback string) error {
-	resp, _, err := s.GQLPost(ctx, endpoint, v, feats, nil)
-	if err != nil {
-		return err
+// returning. Any 200 answer is a success; the response is handed back
+// without looking inside: X also answers 200 with an
+// `errors` array ("already liked", "already bookmarked") when the mutation
+// changed nothing. Only a failed request is an error.
+func (s *Session) Mutate(ctx context.Context, endpoint string, v, feats Vars) error {
+	_, _, err := s.GQLPost(ctx, endpoint, v, feats, nil)
+	return err
+}
+
+// CountOr applies a page-size default: Go has no default arguments, so a
+// count <= 0 means the default page size of that call.
+func CountOr(count, def int) int {
+	if count <= 0 {
+		return def
 	}
-	errs := jsonx.Slice(resp, "errors")
-	if len(errs) == 0 {
-		return nil
-	}
-	for _, result := range jsonx.Map(resp, "data") {
-		if result != nil {
-			return nil
-		}
-	}
-	return BodyError(errs, ErrTwitter, fallback)
+	return count
 }
 
 // SearchTimeline runs a search and returns the raw response. product is

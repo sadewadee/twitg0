@@ -73,7 +73,7 @@ func Speak(ctx context.Context, sp *spaces.Spaces, space *spaces.Space, o SpeakO
 	}
 	uuid := o.SessionUUID
 	if uuid == "" {
-		joined, err := sp.Join(ctx, space, o.JoinAsAdmin, !o.NoAutoJoin)
+		joined, err := sp.Join(ctx, space, &spaces.JoinOptions{AsAdmin: o.JoinAsAdmin, NoAutoJoin: o.NoAutoJoin})
 		if err != nil {
 			return nil, err
 		}
@@ -246,7 +246,7 @@ func Listen(ctx context.Context, sp *spaces.Spaces, space *spaces.Space, o Liste
 }
 
 func listenOnce(ctx context.Context, sp *spaces.Spaces, space *spaces.Space, o ListenOptions) (*Session, error) {
-	joined, err := sp.Join(ctx, space, false, true)
+	joined, err := sp.Join(ctx, space, nil)
 	if err != nil {
 		return nil, err
 	}

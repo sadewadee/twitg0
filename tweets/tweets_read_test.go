@@ -22,10 +22,14 @@ func tweetReadDetailJSON(entries ...string) string {
 		`{"type":"TimelineAddEntries","entries":[` + strings.Join(entries, ",") + `]}]}}}`
 }
 
+// tweetReadIDs joins the tweet ids; a nil entry reads "nil".
 func tweetReadIDs(tweets []*Tweet) string {
 	ids := make([]string, len(tweets))
 	for i, t := range tweets {
-		ids[i] = t.ID
+		ids[i] = "nil"
+		if t != nil {
+			ids[i] = t.ID
+		}
 	}
 	return strings.Join(ids, ",")
 }
@@ -302,8 +306,10 @@ func TestGetTweetsByIDs(t *testing.T) {
 	c, fx := fakex.NewClient(t)
 	fx.On("TweetResultsByRestIds", `{"data":{"tweetResult":[{"result":`+fakex.TweetReadResultJSON("1", "A")+`},{},`+
 		`{"result":{"__typename":"TweetTombstone"}},{"result":`+fakex.TweetReadResultJSON("4", "B")+`}]}}`)
+	// Unavailable tweets keep their place as nil entries, so results line up
+	// with X's answer.
 	tweets, err := GetByIDs(context.Background(), c, []string{"1", "2", "3", "4"})
-	if err != nil || tweetReadIDs(tweets) != "1,4" {
+	if err != nil || tweetReadIDs(tweets) != "1,nil,nil,4" {
 		t.Fatalf("tweets = %s, %v", tweetReadIDs(tweets), err)
 	}
 	v := fakex.TweetReadVars(t, fx.Last("TweetResultsByRestIds"))
@@ -387,13 +393,48 @@ func TestTweetEngagements(t *testing.T) {
 		t.Fatalf("page 2 = %s, %v", tweetReadUserIDs(usersList.Items), err)
 	}
 
+	// Without a count the default of 40 is sent.
 	fx.On("/Favoriters", `{"data":{"favoriters_timeline":{"timeline":{"instructions":[]}}}}`)
-	usersList, err = (&Tweet{ID: "9", client: c}).GetFavoriters(ctx, 40, "CUR")
+	usersList, err = (&Tweet{ID: "9", client: c}).GetFavoriters(ctx, 0, "CUR")
 	if err != nil || usersList.Len() != 0 || usersList.NextCursor != "" {
 		t.Fatalf("empty favoriters: %+v %v", usersList, err)
 	}
-	if v := fakex.TweetReadVars(t, fx.Last("/Favoriters")); v["cursor"] != "CUR" || v["tweetId"] != "9" {
+	if v := fakex.TweetReadVars(t, fx.Last("/Favoriters")); v["cursor"] != "CUR" || v["tweetId"] != "9" || v["count"] != float64(40) {
 		t.Errorf("variables = %v", v)
+	}
+
+	// A promoted account carries the advertiser next to the user, under a
+	// key that sorts first; the entry's own user must still be the one
+	// returned.
+	fx.On("/Favoriters", `{"data":{"favoriters_timeline":{"timeline":{"instructions":[{"type":"TimelineAddEntries","entries":[`+
+		`{"entryId":"user-1","content":{"itemContent":{"itemType":"TimelineUser","promotedMetadata":{"advertiser_results":{"result":`+
+		`{"__typename":"User","rest_id":"AD"}}},"user_results":{"result":{"__typename":"User","rest_id":"1"}}}}}]}]}}}}`)
+	if usersList, err = GetFavoriters(ctx, c, "9", 0, ""); err != nil || tweetReadUserIDs(usersList.Items) != "1" {
+		t.Fatalf("promoted entry = %s, %v", tweetReadUserIDs(usersList.Items), err)
+	}
+}
+
+func TestTweetReadTrailingCursor(t *testing.T) {
+	entry := func(id, content string) []any {
+		v, err := jsonx.Decode([]byte(`[{"entryId":"tweet-1"},{"entryId":"` + id + `","content":` + content + `}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.([]any)
+	}
+	for _, tc := range []struct{ name, id, content, want string }{
+		{"legacy", "cursor-bottom-1", `{"itemContent":{"value":"LEGACY"}}`, "LEGACY"},
+		{"flat", "cursor-bottom-1", `{"value":"FLAT"}`, "FLAT"},
+		{"both: the legacy place wins", "cursor-bottom-1", `{"value":"FLAT","itemContent":{"value":"LEGACY"}}`, "LEGACY"},
+		{"not a cursor", "tweet-2", `{"value":"FLAT"}`, ""},
+		{"no value", "cursor-bottom-1", `{}`, ""},
+	} {
+		if got := tweetReadTrailingCursor(entry(tc.id, tc.content)); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := tweetReadTrailingCursor(nil); got != "" {
+		t.Errorf("no entries: got %q", got)
 	}
 }
 

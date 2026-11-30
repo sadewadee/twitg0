@@ -70,12 +70,12 @@ func TestLiveAccount(t *testing.T) {
 	}
 
 	step("home timeline", func(t *testing.T) {
-		page, err := timelines.GetHome(ctx, c, 20, nil, "")
+		page, err := timelines.GetHome(ctx, c, nil, 20, "")
 		logPage(t, "GetHome", lenOr(page), cursorOf(page), err)
 		checkTweets(t, page)
 	})
 	step("latest timeline", func(t *testing.T) {
-		page, err := timelines.GetLatest(ctx, c, 20, nil, "")
+		page, err := timelines.GetLatest(ctx, c, nil, 20, "")
 		logPage(t, "GetLatest", lenOr(page), cursorOf(page), err)
 		checkTweets(t, page)
 	})
@@ -118,7 +118,7 @@ func TestLiveAccount(t *testing.T) {
 		logPage(t, "notifications.Get", lenOr(page), cursorOf(page), err)
 	})
 	step("bookmarks", func(t *testing.T) {
-		page, err := bookmarks.Get(ctx, c, 20, "", "")
+		page, err := bookmarks.Get(ctx, c, "", 20, "")
 		logPage(t, "bookmarks.Get", lenOr(page), cursorOf(page), err)
 	})
 	step("lists", func(t *testing.T) {

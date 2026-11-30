@@ -60,7 +60,7 @@ func newGroup(c *twitg0.Client, groupID string, data map[string]any) *Group {
 func (g *Group) String() string { return `<Group id="` + g.ID + `">` }
 
 // GetHistory fetches the messages of the group, see GetGroupHistory.
-func (g *Group) GetHistory(ctx context.Context, maxID string) (*twitg0.Result[*Message], error) {
+func (g *Group) GetHistory(ctx context.Context, maxID string) (*twitg0.Result[*GroupMessage], error) {
 	return GetGroupHistory(ctx, g.client, g.ID, maxID)
 }
 
@@ -69,18 +69,14 @@ func (g *Group) AddMembers(ctx context.Context, userIDs []string) error {
 	return AddGroupMembers(ctx, g.client, g.ID, userIDs)
 }
 
-// Rename changes the name of the group.
-func (g *Group) Rename(ctx context.Context, name string) error {
-	if err := RenameGroup(ctx, g.client, g.ID, name); err != nil {
-		return err
-	}
-	g.Name = name
-	return nil
+// ChangeName renames the group. Name keeps its value until Update.
+func (g *Group) ChangeName(ctx context.Context, name string) error {
+	return ChangeGroupName(ctx, g.client, g.ID, name)
 }
 
 // SendMessage sends a message to the group, see SendToGroup.
-func (g *Group) SendMessage(ctx context.Context, text, mediaID, replyTo string) (*Message, error) {
-	return SendToGroup(ctx, g.client, g.ID, text, mediaID, replyTo)
+func (g *Group) SendMessage(ctx context.Context, text string, opts *SendOptions) (*GroupMessage, error) {
+	return SendToGroup(ctx, g.client, g.ID, text, opts)
 }
 
 // Update refreshes the name and the members in place.
@@ -93,12 +89,42 @@ func (g *Group) Update(ctx context.Context) error {
 	return nil
 }
 
-// Group fetches the group a group message was sent to.
-func (m *Message) Group(ctx context.Context) (*Group, error) {
-	if m.GroupID == "" {
-		return nil, errors.New("twitg0: this message was not sent to a group")
-	}
+// GroupMessage is a direct message sent to a group. It has everything a
+// Message has - RecipientID is always "" - and answers and reacts in the
+// group rather than in a one-to-one conversation.
+type GroupMessage struct {
+	Message
+	// GroupID is the conversation id of the group.
+	GroupID string
+}
+
+func newGroupMessage(c *twitg0.Client, data map[string]any, senderID, groupID string) *GroupMessage {
+	m := &GroupMessage{Message: *newMessage(c, data, senderID, ""), GroupID: groupID}
+	m.groupID = groupID
+	return m
+}
+
+func (m *GroupMessage) String() string { return `<GroupMessage id="` + m.ID + `">` }
+
+// Group fetches the group the message was sent to.
+func (m *GroupMessage) Group(ctx context.Context) (*Group, error) {
 	return GetGroup(ctx, m.client, m.GroupID)
+}
+
+// Reply answers the message in its group. mediaID is optional, see
+// SendOptions.
+func (m *GroupMessage) Reply(ctx context.Context, text, mediaID string) (*GroupMessage, error) {
+	return SendToGroup(ctx, m.client, m.GroupID, text, &SendOptions{MediaID: mediaID, ReplyTo: m.ID})
+}
+
+// AddReaction reacts to the message with an emoji.
+func (m *GroupMessage) AddReaction(ctx context.Context, emoji string) error {
+	return AddReaction(ctx, m.client, m.ID, m.GroupID, emoji)
+}
+
+// RemoveReaction removes an emoji reaction from the message.
+func (m *GroupMessage) RemoveReaction(ctx context.Context, emoji string) error {
+	return RemoveReaction(ctx, m.client, m.ID, m.GroupID, emoji)
 }
 
 // CreateGroup creates a group conversation by sending its first message.
@@ -116,9 +142,9 @@ func CreateGroup(ctx context.Context, c *twitg0.Client, userIDs []string, text, 
 	}
 	var conversationID string
 	for _, e := range jsonx.Slice(resp, "entries") {
-		if jsonx.Has(e, "message") {
-			conversationID = jsonx.Str(e, "message", "conversation_id")
-			break
+		// The last message entry decides.
+		if message := jsonx.Map(e, "message"); len(message) > 0 {
+			conversationID = jsonx.Str(message, "conversation_id")
 		}
 	}
 	if conversationID == "" {
@@ -133,10 +159,9 @@ func CreateGroup(ctx context.Context, c *twitg0.Client, userIDs []string, text, 
 	return GetGroup(ctx, c, conversationID)
 }
 
-// SendToGroup sends a message to a group. mediaID and replyTo (the id of
-// the message being answered) are optional: pass "" for none.
-func SendToGroup(ctx context.Context, c *twitg0.Client, groupID, text, mediaID, replyTo string) (*Message, error) {
-	data, err := dmSend(ctx, c, groupID, text, mediaID, replyTo)
+// SendToGroup sends a message to a group. opts may be nil.
+func SendToGroup(ctx context.Context, c *twitg0.Client, groupID, text string, opts *SendOptions) (*GroupMessage, error) {
+	data, err := dmSend(ctx, c, groupID, text, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -146,18 +171,24 @@ func SendToGroup(ctx context.Context, c *twitg0.Client, groupID, text, mediaID, 
 		// failure must not turn a delivered message into an error.
 		sender, _ = c.UserID(ctx)
 	}
-	m := newMessage(c, data, sender, "")
-	m.GroupID = groupID
-	return m, nil
+	return newGroupMessage(c, data, sender, groupID), nil
 }
 
 // GetGroupHistory fetches the messages of a group, newest first. maxID,
 // when not "", asks for messages older than that id; Result.Next does that
 // for you.
-func GetGroupHistory(ctx context.Context, c *twitg0.Client, groupID, maxID string) (*twitg0.Result[*Message], error) {
-	return dmHistory(ctx, c, groupID, groupID, maxID, func(ctx context.Context, cur string) (*twitg0.Result[*Message], error) {
+func GetGroupHistory(ctx context.Context, c *twitg0.Client, groupID, maxID string) (*twitg0.Result[*GroupMessage], error) {
+	data, last, err := dmMessages(ctx, c, groupID, maxID)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]*GroupMessage, len(data))
+	for i, d := range data {
+		messages[i] = newGroupMessage(c, d, jsonx.Str(d, "sender_id"), groupID)
+	}
+	return dmPage(messages, last, func(ctx context.Context, cur string) (*twitg0.Result[*GroupMessage], error) {
 		return GetGroupHistory(ctx, c, groupID, cur)
-	})
+	}), nil
 }
 
 // GetGroup fetches a group by id.
@@ -169,21 +200,17 @@ func GetGroup(ctx context.Context, c *twitg0.Client, groupID string) (*Group, er
 	return newGroup(c, groupID, jsonx.Map(resp)), nil
 }
 
-// AddGroupMembers adds users to a group.
+// AddGroupMembers adds users to a group. It succeeds on any 2xx answer, like
+// the other DM mutations (see AddReaction), and an empty list is sent as it
+// is.
 func AddGroupMembers(ctx context.Context, c *twitg0.Client, groupID string, userIDs []string) error {
-	if len(userIDs) == 0 {
-		return errors.New("twitg0: userIDs must not be empty")
-	}
-	resp, _, err := core.From(c).GQLPost(ctx, api.GQLAddParticipantsMutation,
-		core.Vars{"addedParticipants": userIDs, "conversationId": groupID}, nil, nil)
-	if err != nil {
-		return err
-	}
-	return core.FatalBodyError(resp, "", "")
+	// A nil slice would be sent as null.
+	return core.From(c).Mutate(ctx, api.GQLAddParticipantsMutation,
+		core.Vars{"addedParticipants": append([]string{}, userIDs...), "conversationId": groupID}, nil)
 }
 
-// RenameGroup renames a group.
-func RenameGroup(ctx context.Context, c *twitg0.Client, groupID, name string) error {
+// ChangeGroupName renames a group.
+func ChangeGroupName(ctx context.Context, c *twitg0.Client, groupID, name string) error {
 	_, _, err := core.From(c).Post(ctx, fmt.Sprintf(api.V11ConversationUpdateName, groupID),
 		&core.Call{Header: core.From(c).FormHeaders(), Form: url.Values{"name": {name}}})
 	return err
