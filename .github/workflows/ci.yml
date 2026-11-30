@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+# Each job tests the Go release it set up, not the toolchain go.mod names.
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   test:
     name: Go ${{ matrix.go }}
@@ -16,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ["1.24.x", "stable"]
+        # The two Go releases that still get security fixes; go.mod's minimum
+        # is the older one.
+        go: ["oldstable", "stable"]
     steps:
       - uses: actions/checkout@v5
 
@@ -47,3 +53,25 @@ jobs:
 
       - name: sync script compiles
         run: python3 -m py_compile tools/sync_upstream.py
+
+  security:
+    name: govulncheck and staticcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      # Fails on any vulnerability the code can reach, in a dependency or in
+      # the standard library of the Go release releases are built with.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          govulncheck ./...
+
+      - name: staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...

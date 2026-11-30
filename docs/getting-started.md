@@ -6,7 +6,7 @@
 go get github.com/sadewadee/twitg0
 ```
 
-Go 1.24 or newer. For the command-line tool, download a binary from the [releases page](https://github.com/sadewadee/twitg0/releases) or run `go install github.com/sadewadee/twitg0/cmd/twitg0@latest`.
+Go 1.26 or newer (the releases Go still patches; use the latest patch release, especially for `twitg0 serve`). For the command-line tool, download a binary from the [releases page](https://github.com/sadewadee/twitg0/releases) or run `go install github.com/sadewadee/twitg0/cmd/twitg0@latest`.
 
 ## First calls
 
