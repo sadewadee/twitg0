@@ -35,6 +35,7 @@ tags:
   - name: users
   - name: tweets
   - name: search
+  - name: spaces
 paths:
   /v1/users/{screen_name}:
     get:
@@ -232,6 +233,118 @@ paths:
           $ref: "#/components/responses/SessionUnusable"
         "504":
           $ref: "#/components/responses/Timeout"
+  /v1/spaces/search:
+    get:
+      tags: [spaces]
+      operationId: searchSpaces
+      summary: Search Spaces
+      description: |
+        Live (or upcoming, or top) Spaces matching a query. X answers with one
+        list, without a cursor: `count` caps it. Needs a server started with a
+        logged-in account; a guest server answers 403.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: filter
+          in: query
+          description: Which tab to search.
+          schema:
+            type: string
+            enum: [live, upcoming, top]
+            default: live
+        - $ref: "#/components/parameters/Count"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: The Spaces found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpacePage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/spaces/{id}:
+    get:
+      tags: [spaces]
+      operationId: getSpace
+      summary: Get a Space
+      parameters:
+        - $ref: "#/components/parameters/SpaceID"
+        - $ref: "#/components/parameters/Raw"
+      responses:
+        "200":
+          description: The Space.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
+  /v1/spaces/{id}/stream:
+    get:
+      tags: [spaces]
+      operationId: getSpaceStream
+      summary: The audio stream of a Space
+      description: |
+        The HLS (m3u8) URL of a live Space, or of an ended one with a replay;
+        play or record it with ffplay / ffmpeg. 404 when the Space has no stream.
+      parameters:
+        - $ref: "#/components/parameters/SpaceID"
+      responses:
+        "200":
+          description: The stream.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hls_url]
+                properties:
+                  hls_url:
+                    type: string
+                    example: https://prod-fastly-us-west-1.video.pscp.tv/Transcoding/v1/hls/.../playlist.m3u8
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamError"
+        "503":
+          $ref: "#/components/responses/SessionUnusable"
+        "504":
+          $ref: "#/components/responses/Timeout"
 components:
   securitySchemes:
     bearerAuth:
@@ -247,6 +360,14 @@ components:
       schema:
         type: string
         example: golang
+    SpaceID:
+      name: id
+      in: path
+      required: true
+      description: The 13-character Space id, as in x.com/i/spaces/{id}.
+      schema:
+        type: string
+        example: 1DXGydznBYWKM
     Query:
       name: q
       in: query
@@ -509,6 +630,52 @@ components:
     FilteredOut:
       type: integer
       description: Present when account filters were applied - how many results they dropped on the X pages read for this response.
+    Space:
+      type: object
+      required: [id, url, title, state, speaker_ids, is_available_for_replay]
+      properties:
+        id:
+          type: string
+          example: 1DXGydznBYWKM
+        url:
+          type: string
+          example: https://x.com/i/spaces/1DXGydznBYWKM
+        title:
+          type: string
+        state:
+          type: string
+          description: X's lifecycle state.
+          enum: [Running, Scheduled, Ended, TimedOut, NotStarted, PrePublished, Canceled]
+        host_user_id:
+          type: string
+        speaker_ids:
+          type: array
+          items:
+            type: string
+        participant_count:
+          type: integer
+          description: Everyone in the Space, as X counts them.
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        scheduled_start:
+          type: string
+          format: date-time
+        is_available_for_replay:
+          type: boolean
+        raw:
+          $ref: "#/components/schemas/Raw"
+    SpacePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Space"
     Raw:
       type: object
       additionalProperties: true

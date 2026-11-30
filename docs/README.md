@@ -10,6 +10,7 @@ twitg0 talks to X (Twitter) the way the x.com web app does — no API key, just 
 | [Errors](errors.md) | what each error means and what to do about it |
 | [REST API](rest-api.md) | `twitg0 serve`, the OpenAPI spec, calling it from other languages |
 | [Command line](cli.md) | every command and flag |
+| [Spaces](spaces.md) | looking Spaces up, listening, hosting one from an audio file |
 | [Transport](transport.md) | proxies, the Chrome fingerprint, Cloudflare 403s |
 
 The API reference of every package is on [pkg.go.dev](https://pkg.go.dev/github.com/sadewadee/twitg0).

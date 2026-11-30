@@ -659,10 +659,10 @@ type CreateSpaceOptions struct {
 //
 // With opts.ScheduledStart set the Space is scheduled and complete after
 // this call. Without it the broadcast is created but not live yet: going
-// live takes a Janus room with a registered publisher, which is the WebRTC
-// part this package does not implement. Open that room with the returned
-// credentials and your own WebRTC stack, then call PublishSpace; or drop
-// the broadcast with EndSpace.
+// live takes a Janus room with a registered publisher. voice.Host (package
+// spaces/voice) does that and publishes the Space; with a WebRTC stack of
+// your own, open the room with the returned credentials and call
+// PublishSpace. Drop a broadcast that never went live with EndSpace.
 func (s *Spaces) CreateSpace(ctx context.Context, title string, controls SpaceConversationControls, opts *CreateSpaceOptions) (*CreatedSpace, error) {
 	if opts == nil {
 		opts = &CreateSpaceOptions{}
@@ -711,7 +711,8 @@ type PublishSpaceParams struct {
 
 // PublishSpace takes a created Space live. proxsee answers 500 unless the
 // Janus room of the broadcast exists and has the publisher named in p, so
-// this is only useful together with a WebRTC stack (see CreateSpace).
+// this is only useful together with a WebRTC stack (see CreateSpace;
+// voice.Host publishes on its own).
 //
 // It then registers the host as the Space's admin in chatman, as the web
 // client does: without that the host shows up muted and listeners hear

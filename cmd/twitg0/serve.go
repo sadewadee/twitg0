@@ -18,6 +18,7 @@ import (
 
 	"github.com/sadewadee/twitg0"
 	"github.com/sadewadee/twitg0/search"
+	"github.com/sadewadee/twitg0/spaces"
 	"github.com/sadewadee/twitg0/timelines"
 	"github.com/sadewadee/twitg0/tweets"
 	"github.com/sadewadee/twitg0/users"
@@ -40,6 +41,9 @@ var apiRoutes = []string{
 	"GET /v1/tweets/{id}",
 	"GET /v1/search/tweets",
 	"GET /v1/search/users",
+	"GET /v1/spaces/search",
+	"GET /v1/spaces/{id}",
+	"GET /v1/spaces/{id}/stream",
 }
 
 // server is the HTTP bridge `twitg0 serve` runs: a small REST API over one
@@ -127,6 +131,9 @@ func (s *server) routes() http.Handler {
 		"GET /v1/tweets/{id}":                s.getTweet,
 		"GET /v1/search/tweets":              s.searchTweets,
 		"GET /v1/search/users":               s.searchUsers,
+		"GET /v1/spaces/search":              s.searchSpaces,
+		"GET /v1/spaces/{id}":                s.getSpace,
+		"GET /v1/spaces/{id}/stream":         s.getSpaceStream,
 	}
 	for _, route := range apiRoutes {
 		mux.Handle(route, s.api(handlers[route]))
@@ -627,4 +634,63 @@ func (s *server) docs(w http.ResponseWriter, r *http.Request) {
 </body>
 </html>
 `, swaggerUIVersion)
+}
+
+// --- Spaces ---
+
+func (s *server) getSpace(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
+	space, err := getSpace(ctx, spaces.New(c), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return toSpace(space, wantRaw(r)), nil
+}
+
+func (s *server) getSpaceStream(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
+	sp := spaces.New(c)
+	space, err := getSpace(ctx, sp, r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	u, err := sp.StreamURL(ctx, space)
+	if err != nil {
+		return nil, err
+	}
+	if u == "" {
+		return nil, fmt.Errorf("%w: space %s has no stream (state %s)", twitg0.ErrNotFound, space.ID, space.State)
+	}
+	return map[string]string{"hls_url": u}, nil
+}
+
+func (s *server) searchSpaces(ctx context.Context, c *twitg0.Client, r *http.Request) (any, error) {
+	q, count, err := searchParams(r)
+	if err != nil {
+		return nil, err
+	}
+	filter := spaces.SpaceSearchLive
+	switch f := r.URL.Query().Get("filter"); f {
+	case "", "live":
+	case "upcoming":
+		filter = spaces.SpaceSearchUpcoming
+	case "top":
+		filter = spaces.SpaceSearchTop
+	default:
+		return nil, badRequest{"filter must be live, upcoming or top"}
+	}
+	if c.IsGuest() {
+		return nil, errNeedsLogin
+	}
+	found, err := spaces.New(c).Search(ctx, q, &spaces.SearchOptions{Filter: filter})
+	if err != nil {
+		return nil, err
+	}
+	if len(found) > count {
+		found = found[:count]
+	}
+	raw := wantRaw(r)
+	out := pageJSON[spaceJSON]{Items: []spaceJSON{}}
+	for _, sp := range found {
+		out.Items = append(out.Items, *toSpace(sp, raw))
+	}
+	return out, nil
 }

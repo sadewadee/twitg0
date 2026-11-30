@@ -1,5 +1,6 @@
 // Command twitg0 reads X (Twitter) from the command line: profiles,
-// tweets, a user's timeline and search. Without --cookies it runs as a
+// tweets, a user's timeline, search and Spaces (looking them up, and
+// hosting one from an Ogg/Opus file). Without --cookies it runs as a
 // guest, which X allows for public profiles and tweets; search needs the
 // cookies of a logged-in browser session.
 //
@@ -46,6 +47,8 @@ Usage:
                                            a user's latest tweets
   twitg0 [flags] search [-n N] [-top] [-users] <query>
                                            search tweets or users (needs a logged-in session)
+  twitg0 [flags] space get|search|stream|host|end ...
+                                           X Spaces; run "twitg0 space" for details
   twitg0 [flags] check                     test which transport x.com lets through
   twitg0 [flags] serve [-addr A] [-token T]
                                            REST API with OpenAPI docs at /docs
@@ -128,6 +131,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, extra ...twi
 	}
 	if cmd == "serve" {
 		return runServe(ctx, g, rest, errOut, extra)
+	}
+	if cmd == "space" {
+		return runSpace(ctx, g, rest, out, errOut, extra)
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()

@@ -18,6 +18,9 @@ Open `http://127.0.0.1:8080/docs` for Swagger UI; the spec itself is at `/openap
 | `GET /v1/users/{screen_name}/tweets` | a user's latest tweets (`count`, `cursor`) |
 | `GET /v1/tweets/{id}` | one tweet |
 | `GET /v1/search/tweets?q=` | search tweets (`product=latest\|top\|media`, `count`, `cursor`, [account filters](#account-filters) on the author); needs a logged-in account |
+| `GET /v1/spaces/{id}` | a Space: title, state, host, speakers, participant count, times |
+| `GET /v1/spaces/{id}/stream` | `{"hls_url": "..."}`, the audio stream of a live Space or a replay; 404 when it has none |
+| `GET /v1/spaces/search?q=` | search Spaces (`filter=live\|upcoming\|top`, `count`; X returns one list, no cursor); needs a logged-in account |
 | `GET /v1/search/users?q=` | search accounts (`count`, `cursor`, [account filters](#account-filters)); needs a logged-in account |
 | `GET /healthz` | status, version and the state of each account |
 | `GET /docs`, `GET /openapi.yaml` | Swagger UI and the spec |
