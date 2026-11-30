@@ -4,3 +4,6 @@ cookies.json
 .env
 .claude/
 __pycache__/
+
+# the binary of go build ./cmd/twitg0, run from the root
+/twitg0
