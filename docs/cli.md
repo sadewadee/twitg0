@@ -6,6 +6,8 @@ twitg0 [flags] tweet <id or url>                   show a tweet
 twitg0 [flags] timeline [-n N] <screen_name>       a user's latest tweets
 twitg0 [flags] search [-n N] [-top] [-users] <query>
                                                    search tweets or users (needs a logged-in session)
+twitg0 [flags] space get|search|stream|host|end ...
+                                                   X Spaces: look up, listen, host (see Spaces below)
 twitg0 [flags] check                               test which transport x.com lets through
 twitg0 [flags] serve [-addr A] [-token T]          REST API with OpenAPI docs at /docs
 twitg0 [flags] account add|list|remove             manage saved accounts
@@ -68,3 +70,16 @@ twitg0 check
 ## Exit status
 
 0 on success, 1 when a call failed, 2 for a mistake on the command line (nothing is sent to X then).
+
+## Spaces
+
+```bash
+twitg0 space get https://x.com/i/spaces/1DXGydznBYWKM    # title, state, host, listeners
+twitg0 --account main space search -n 5 golang          # live Spaces; -upcoming or -top for the other tabs
+twitg0 space stream 1DXGydznBYWKM | xargs ffplay        # the HLS URL
+twitg0 --account main space host -audio talk.ogg -title "Release notes" [-end-after 30m] [-controls approval] [-interface eth0]
+twitg0 --account main space host -schedule "2025-01-02 15:04" -title "Later"
+twitg0 --account main space end 1DXGydznBYWKM
+```
+
+`space host` plays an Ogg/Opus file into a new Space and ends it when the file, `-end-after` or Ctrl-C does. `--timeout` bounds each request, not the hosting. See [Spaces](spaces.md) for the audio format and the network options.

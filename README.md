@@ -21,7 +21,7 @@ for err == nil && page.Len() > 0 {
 
 ## Documentation
 
-Guides in [`docs/`](docs/README.md): [getting started](docs/getting-started.md), [sessions and accounts](docs/sessions-and-accounts.md), [best practices](docs/best-practices.md), [errors](docs/errors.md), [REST API](docs/rest-api.md), [command line](docs/cli.md), [transport](docs/transport.md). API reference on [pkg.go.dev](https://pkg.go.dev/github.com/sadewadee/twitg0).
+Guides in [`docs/`](docs/README.md): [getting started](docs/getting-started.md), [sessions and accounts](docs/sessions-and-accounts.md), [best practices](docs/best-practices.md), [errors](docs/errors.md), [REST API](docs/rest-api.md), [command line](docs/cli.md), [Spaces](docs/spaces.md), [transport](docs/transport.md). API reference on [pkg.go.dev](https://pkg.go.dev/github.com/sadewadee/twitg0).
 
 ## Install
 
@@ -61,6 +61,7 @@ twitg0 --cookies cookies.json serve --token s3cret --addr :8080
 | `GET /v1/tweets/{id}` | one tweet |
 | `GET /v1/search/tweets?q=` | search tweets (`product=latest\|top\|media`; needs `--cookies`) |
 | `GET /v1/search/users?q=` | search accounts (needs `--cookies`) |
+| `GET /v1/spaces/{id}`, `/v1/spaces/{id}/stream`, `/v1/spaces/search?q=` | a Space, its HLS URL, Space search |
 | `GET /docs`, `GET /openapi.yaml` | Swagger UI and the spec |
 
 Both search routes take account filters (`min_followers`, `min_account_age_days`, `min_follow_ratio`, `has_bio`, `has_website`, `has_email`, `exclude_default_avatar`, `exclude_automated`, `business_only`), and every user object carries `website` (the real address behind the t.co link), the `emails` in the bio, and `is_business` / `is_automated` flags — see [REST API](docs/rest-api.md#account-filters). Add `raw=true` to get the payload X sent alongside the summary. Errors are JSON (`{"error": {"code": "not_found", ...}}`) with matching status codes; a rate limit answers 429 with `Retry-After`. The server binds to localhost by default; it uses your X account, so set `--token` (or `TWITG0_TOKEN`) before exposing it. An expired guest token is renewed on its own.
@@ -214,7 +215,7 @@ _, err = u.Follow(ctx) // objects keep the client they were fetched with
 | `trends`, `geo`, `notifications` | `trends.Get`, `trends.GetPlaceTrends`, `geo.Search`, `notifications.Get` |
 | `streaming` | `Open` — live tweet engagement and DM events |
 | `spaces` | lookup, search, HLS stream URL, chat (history, live listen and send over WebSocket), create / schedule / end, moderation |
-| `spaces/voice` | WebRTC audio in a Space (pion/webrtc): `Speak`, `Host`, `Listen` |
+| `spaces/voice` | WebRTC audio in a Space (pion/webrtc): `Speak`, `Host`, `Listen`; `ReadOggOpus` and `PlayOgg` to stream an Ogg/Opus file — see [Spaces](docs/spaces.md) |
 | `captcha` | unlock a locked account by solving its captcha (`Capsolver` built in); `captcha.Use` makes it automatic |
 | `impersonate` | a Chrome-like transport for Cloudflare 403s |
 
