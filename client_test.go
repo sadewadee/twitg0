@@ -166,7 +166,9 @@ func TestExtDroppedOnAccountSwitch(t *testing.T) {
 	type key struct{}
 	made := 0
 	get := func() any { return s.Ext(key{}, func() any { made++; return made }) }
-	if get() != 1 || get() != 1 {
+	first := get()
+	second := get() // a second call must not make a new value
+	if first != 1 || second != 1 {
 		t.Fatal("Ext must cache")
 	}
 	c.SetCookies(map[string]string{"auth_token": "other"})

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.24+) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. Auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or a guest `Client` from `NewGuest`. The `login` package ports the onboarding login flow 1:1 (goja runs the ui_metrics script; kept in its own package for that dependency), but X answers it with code 366, so it ends in `ErrLoginRetired`.
+`twitg0` is a Go library (module `github.com/sadewadee/twitg0`, Go 1.26+: the oldest release Go still patches; CI runs `oldstable` and `stable` with `GOTOOLCHAIN=local`) that talks to X/Twitter's internal web API (the one x.com's web app uses) with browser cookies — no API key. Auth is `SetCookies`/`LoadCookies` with `auth_token` + `ct0`, or a guest `Client` from `NewGuest`. The `login` package ports the onboarding login flow 1:1 (goja runs the ui_metrics script; kept in its own package for that dependency), but X answers it with code 366, so it ends in `ErrLoginRetired`.
 
 ## Commands
 
@@ -16,6 +16,7 @@ go test -run TestBookmark ./bookmarks      # single test in one package
 TWITG0_LIVE=1 go test -run TestLiveGuest -v .                     # guest live tests against x.com
 TWITG0_COOKIES=cookies.json go test -run TestLiveAccount -v .     # read-only live tests with a logged-in account
 go run ./cmd/twitg0 check                  # compare default vs Chrome-TLS transport on this network
+govulncheck ./... && staticcheck ./...     # CI's security job; run them with the latest Go first on PATH
 ```
 
 Syncing GraphQL query ids / feature flags (X rotates them) from the reference checkout described in the docstring of `tools/sync_upstream.py`:

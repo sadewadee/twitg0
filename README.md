@@ -29,7 +29,7 @@ Guides in [`docs/`](docs/README.md): [getting started](docs/getting-started.md),
 go get github.com/sadewadee/twitg0
 ```
 
-Go 1.24+. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
+Go 1.26 or newer — the releases Go still patches. Build `twitg0 serve` with the latest patch release, since most security fixes land in `net/http`. The core imports one module outside the standard library (`golang.org/x/net`, for HTML parsing); uTLS is only compiled in if you import `twitg0/impersonate`.
 
 ## Command-line tool
 
